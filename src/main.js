@@ -3,6 +3,7 @@
 // data from api.tarkov.dev, so there is nothing for anti-cheat to detect.
 const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } = require('electron');
 const { scanScreen, shutdownOcr } = require('./scan');
+const { fetchFromJson } = require('./jsondata');
 const path = require('path');
 const fs = require('fs');
 
@@ -128,9 +129,15 @@ function clearApiDebug() {
 function saveApiDebug(status, query, body) {
   try {
     fs.mkdirSync(dataDir(), { recursive: true });
-    const name = (query.match(/(tasks|hideoutStations)/) || [])[1] || 'request';
-    const variant = query.includes('lang:') ? 'detailed' : query.includes('$gm') ? 'slim' : 'slim, PvP only';
-    fs.appendFileSync(file('last-api-response.txt'), `HTTP ${status} at ${new Date().toISOString()} for ${name} (${variant})\n${String(body).slice(0, 3000)}\n\n`);
+    let label;
+    if (query.startsWith('json ')) {
+      label = query.replace('json ', 'json.tarkov.dev/');
+    } else {
+      const name = (query.match(/(tasks|hideoutStations)/) || [])[1] || 'request';
+      const variant = query.includes('lang:') ? 'detailed' : query.includes('$gm') ? 'slim' : 'slim, PvP only';
+      label = `API ${name} (${variant})`;
+    }
+    fs.appendFileSync(file('last-api-response.txt'), `HTTP ${status} at ${new Date().toISOString()} for ${label}\n${String(body).slice(0, 1500)}\n\n`);
   } catch {
     // diagnostics only
   }
@@ -186,7 +193,23 @@ async function fetchList(field, queries, gameMode) {
   throw lastError;
 }
 
+// First the data files the tarkov.dev website uses, then the GraphQL API.
 async function fetchGameData(gameMode) {
+  let jsonError;
+  try {
+    const data = await fetchFromJson(gameMode, saveApiDebug);
+    return { data, warning: data.hideoutStations.length ? null : "Note: hideout data didn't load, only quests are counted" };
+  } catch (err) {
+    jsonError = err;
+  }
+  try {
+    return await fetchFromApi(gameMode);
+  } catch (err) {
+    throw new Error(`${jsonError.message}; and ${err.message}`);
+  }
+}
+
+async function fetchFromApi(gameMode) {
   const [tasks, hideout] = await Promise.allSettled([
     fetchList('tasks', TASK_QUERIES, gameMode),
     fetchList('hideoutStations', HIDEOUT_QUERIES, gameMode),

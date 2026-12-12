@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
+    "jsonpath-plus": "^11.3.0",
     "tesseract.js": "^7.0.0"
   }
 }
