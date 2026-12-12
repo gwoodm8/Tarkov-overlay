@@ -71,3 +71,119 @@ assert.deepStrictEqual(done, ['d', 'g1', 'g10', 'g11', 'g2', 'g3', 'g4', 'g5', '
 assert.deepStrictEqual(plan.untick.map((t) => t.id), ['pc'], 'active quest ticked as done gets unticked');
 assert.deepStrictEqual(L.prerequisites(tasks, 'ac'), [], '"active" requirement is not a completion');
 console.log('All scan matching tests passed');
+
+// ---------- hideout: upgrade including prerequisites ----------
+{
+  const RUB = { id: '5449016a4bdc2d6f028b456f', name: 'Roubles' };
+  const I = (id) => ({ id, name: id[0].toUpperCase() + id.slice(1) });
+  const lvl = (level, items = [], needs = [], extra = {}) => ({
+    level, constructionTime: 3600,
+    itemRequirements: items.map(([c, it]) => ({ count: c, item: it })),
+    stationLevelRequirements: needs.map(([id, l]) => ({ station: { id, name: id }, level: l })),
+    traderRequirements: [], skillRequirements: [], ...extra,
+  });
+  const stations = [
+    { id: 'vents', name: 'Vents', levels: [lvl(1, [[2, I('bolts')]]), lvl(2, [[3, I('bolts')]]), lvl(3, [[1, I('wires')]])] },
+    { id: 'gen', name: 'Generator', levels: [lvl(1, [[50000, RUB]]), lvl(2, [[4, I('wires')]], [['vents', 1]]), lvl(3, [[1, I('cpu')]])] },
+    { id: 'water', name: 'Water collector', levels: [lvl(1, [[1, I('hose')]], [['gen', 1]])] },
+    { id: 'gym', name: 'Gym', levels: [lvl(1, [[2, I('bolts')], [100000, RUB]], [['gen', 2], ['vents', 2], ['water', 1]],
+      { traderRequirements: [{ trader: { name: 'Mechanic' }, value: 2, requirementType: 'level' }], skillRequirements: [{ name: 'Strength', level: 3 }] })] },
+    { id: 'loopA', name: 'Loop A', levels: [lvl(1, [], [['loopB', 1]])] },
+    { id: 'loopB', name: 'Loop B', levels: [lvl(1, [], [['loopA', 1]])] },
+    { id: 'ghost', name: 'Ghost', levels: [lvl(1, [], [['nowhere', 1]])] },
+  ];
+
+  // Building the steps in order must never break a requirement, and must end
+  // with the target reached.
+  const buildable = (plan, built) => {
+    const lv = Object.assign({}, built);
+    const byId = Object.fromEntries(stations.map((s) => [s.id, s]));
+    for (const st of plan.steps) {
+      assert.strictEqual((lv[st.stationId] || 0), st.level - 1, `${st.name} ${st.level} built out of sequence`);
+      const data = byId[st.stationId].levels.find((l) => l.level === st.level);
+      for (const r of data.stationLevelRequirements) {
+        assert.ok((lv[r.station.id] || 0) >= r.level, `${st.name} ${st.level} built before ${r.station.id} ${r.level}`);
+      }
+      lv[st.stationId] = st.level;
+    }
+    return lv;
+  };
+
+  // From nothing: Gym 1 needs Generator 2 (which needs Vents 1), Vents 2, Water 1 (needs Generator 1).
+  let plan = L.planHideoutUpgrade(stations, {}, 'gym', 1);
+  let after = buildable(plan, {});
+  assert.deepStrictEqual(after, { vents: 2, gen: 2, water: 1, gym: 1 }, 'minimum levels only: ' + JSON.stringify(after));
+  assert.strictEqual(plan.steps[plan.steps.length - 1].stationId, 'gym', 'target is built last');
+  assert.strictEqual(plan.prerequisites, 3);
+  assert.deepStrictEqual(plan.problems, []);
+  // Totals: bolts 2+3 (vents 1,2) + 2 (gym) = 7; wires 4 (gen 2); hose 1; money kept apart.
+  const count = (list, id) => (list.find((r) => r.item.id === id) || {}).count;
+  assert.strictEqual(count(plan.items, 'bolts'), 7);
+  assert.strictEqual(count(plan.items, 'wires'), 4);
+  assert.strictEqual(count(plan.items, 'hose'), 1);
+  assert.ok(!count(plan.items, 'cpu'), 'Generator 3 is not needed, so no CPU');
+  assert.strictEqual(count(plan.money, RUB.id), 150000);
+  assert.deepStrictEqual(plan.traders, [{ name: 'Mechanic', value: 2, requirementType: 'level' }]);
+  assert.deepStrictEqual(plan.skills, [{ name: 'Strength', level: 3 }]);
+  assert.strictEqual(plan.buildTime, plan.steps.length * 3600);
+  // Display groups merge consecutive levels of one module.
+  assert.ok(plan.groups.every((g) => g.to > g.from));
+
+  // Already-built prerequisites are skipped.
+  plan = L.planHideoutUpgrade(stations, { vents: 2, gen: 1 }, 'gym', 1);
+  after = buildable(plan, { vents: 2, gen: 1 });
+  assert.deepStrictEqual(plan.steps.map((s) => s.stationId + s.level), ['gen2', 'water1', 'gym1']);
+  assert.strictEqual(count(plan.items, 'bolts'), 2, 'only the Gym bolts remain');
+
+  // No prerequisites missing: just the module itself.
+  plan = L.planHideoutUpgrade(stations, { vents: 1 }, 'vents', 2);
+  assert.deepStrictEqual(plan.steps.map((s) => s.stationId + s.level), ['vents2']);
+  assert.strictEqual(plan.prerequisites, 0);
+
+  // Skipping levels of the target itself is planned in order.
+  plan = L.planHideoutUpgrade(stations, {}, 'vents', 3);
+  assert.deepStrictEqual(plan.steps.map((s) => s.level), [1, 2, 3]);
+  assert.deepStrictEqual(plan.groups, [{ stationId: 'vents', name: 'Vents', from: 0, to: 3 }]);
+
+  // Circular and missing requirements are reported, not looped on.
+  plan = L.planHideoutUpgrade(stations, {}, 'loopA', 1);
+  assert.ok(plan.problems.some((p) => /requires itself/.test(p)), 'cycle reported');
+  plan = L.planHideoutUpgrade(stations, {}, 'ghost', 1);
+  assert.ok(plan.problems.some((p) => /missing/.test(p)), 'missing module reported');
+
+  // Applying keeps the previous levels for a one-step undo of the whole batch.
+  plan = L.planHideoutUpgrade(stations, { vents: 1, lav: 2 }, 'gym', 1);
+  const { levels, before } = L.applyHideoutPlan({ vents: 1, lav: 2 }, plan);
+  assert.deepStrictEqual(levels, { vents: 2, gen: 2, water: 1, gym: 1, lav: 2 });
+  assert.deepStrictEqual(before, { vents: 1, gen: 0, water: 0, gym: 0 });
+  console.log('All hideout upgrade planning tests passed');
+}
+
+// Readable order: each module's levels together, dependencies first, target last.
+{
+  const L2 = require('../src/logic.js');
+  const lvl = (level, needs = []) => ({ level, itemRequirements: [], stationLevelRequirements: needs.map(([id, l]) => ({ station: { id }, level: l })) });
+  const st = [
+    { id: 'vents', name: 'Vents', levels: [lvl(1), lvl(2)] },
+    { id: 'gen', name: 'Generator', levels: [lvl(1), lvl(2, [['vents', 1]])] },
+    { id: 'water', name: 'Water collector', levels: [lvl(1, [['gen', 1]])] },
+    { id: 'gym', name: 'Gym', levels: [lvl(1, [['gen', 2], ['vents', 2], ['water', 1]])] },
+    // A pair that genuinely has to alternate: A2 needs B1, B2 needs A2.
+    { id: 'a', name: 'A', levels: [lvl(1), lvl(2, [['b', 1]])] },
+    { id: 'b', name: 'B', levels: [lvl(1, [['a', 1]]), lvl(2, [['a', 2]])] },
+    { id: 'top', name: 'Top', levels: [lvl(1, [['b', 2]])] },
+  ];
+  let plan = L2.planHideoutUpgrade(st, {}, 'gym', 1);
+  assert.deepStrictEqual(plan.groups.map((g) => `${g.stationId} ${g.from}-${g.to}`), ['vents 0-2', 'gen 0-2', 'water 0-1', 'gym 0-1']);
+  plan = L2.planHideoutUpgrade(st, {}, 'top', 1);
+  // Must still be valid even when modules have to alternate.
+  const have = {};
+  for (const s of plan.steps) {
+    const data = st.find((x) => x.id === s.stationId).levels.find((l) => l.level === s.level);
+    assert.strictEqual(have[s.stationId] || 0, s.level - 1);
+    for (const r of data.stationLevelRequirements) assert.ok((have[r.station.id] || 0) >= r.level, 'alternating order stays valid');
+    have[s.stationId] = s.level;
+  }
+  assert.deepStrictEqual(have, { a: 2, b: 2, top: 1 });
+  console.log('Upgrade order readability tests passed');
+}

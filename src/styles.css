@@ -275,3 +275,20 @@ input[type=search]:focus, select:focus { outline: none; border-color: var(--acce
 .link-btn:hover { color: var(--text); }
 
 .error-text { color: var(--sell); }
+
+/* Upgrade including prerequisites */
+.confirm-box { border: 1px solid var(--keep); border-radius: 4px; padding: 8px; display: flex; flex-direction: column; gap: 8px; background: rgba(155, 199, 106, 0.06); }
+.chain { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 2px; }
+.chain li { font-size: 12px; }
+.chain li .nm { font-weight: 600; margin-right: 6px; }
+.chain li .lv { color: var(--muted); }
+.chain li.target .nm, .chain li.target .lv { color: var(--keep); }
+.chain-needs { display: flex; flex-direction: column; gap: 4px; }
+.chain-needs p { margin: 0; }
+.problems { color: var(--sell); font-size: 12px; }
+.problems ul { margin: 4px 0; padding-left: 18px; }
+.confirm-box .actions { display: flex; gap: 6px; }
+.confirm-box .actions .upgrade-btn { flex: 1; }
+.upgrade-btn:disabled { filter: grayscale(1); opacity: 0.5; cursor: not-allowed; }
+.undo-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 4px; background: #262721; font-size: 12px; }
+.undo-bar span { flex: 1; }

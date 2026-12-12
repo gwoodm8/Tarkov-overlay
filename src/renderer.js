@@ -322,6 +322,81 @@ function requirementList(lvl) {
   return rows.length ? el('ul', { class: 'reqs' }, rows) : el('p', { class: 'muted small', text: 'No requirements.' });
 }
 
+// Upgrade state: which module's confirmation is open, and the last change
+// (kept so the whole batch can be undone in one click).
+let confirmStation = null;
+let lastHideoutChange = null; // { before: { stationId: level }, text }
+
+function levelText(n) {
+  return n === 0 ? 'not built' : `level ${n}`;
+}
+
+function applyHideoutPlanNow(s, plan) {
+  const { levels, before } = KeepLogic.applyHideoutPlan(progress.hideout, plan);
+  progress.hideout = levels;
+  const target = plan.steps[plan.steps.length - 1];
+  lastHideoutChange = {
+    before,
+    text: plan.prerequisites
+      ? `Upgraded ${s.name} to level ${target.level} and ${plan.prerequisites} module${plan.prerequisites === 1 ? '' : 's'} it needed.`
+      : `Upgraded ${s.name} to level ${target.level}.`,
+  };
+  confirmStation = null;
+  saveProgress();
+  recompute();
+  renderHideout();
+}
+
+function undoHideoutChange() {
+  if (!lastHideoutChange) return;
+  Object.assign(progress.hideout, lastHideoutChange.before);
+  lastHideoutChange = null;
+  saveProgress();
+  recompute();
+  renderHideout();
+}
+
+// The confirmation shown before upgrading a module together with the modules it needs.
+function upgradeConfirmation(s, plan, nextLevel) {
+  const box = el('div', { class: 'confirm-box' });
+  box.append(el('b', { text: `To upgrade ${s.name} to level ${nextLevel}, these will be built, in this order:` }));
+  box.append(el('ol', { class: 'chain' }, plan.groups.map((g) =>
+    el('li', { class: g.stationId === s.id ? 'target' : '' },
+      el('span', { class: 'nm', text: g.name }),
+      el('span', { class: 'lv', text: `${levelText(g.from)} → level ${g.to}` })))));
+
+  if (plan.problems.length) {
+    box.append(el('div', { class: 'problems' },
+      el('b', { text: "This can't be planned automatically:" }),
+      el('ul', null, plan.problems.map((p) => el('li', { text: p }))),
+      el('span', { class: 'small', text: 'Upgrade the modules one at a time instead.' })));
+  }
+
+  const needs = el('div', { class: 'chain-needs' }, el('b', { text: 'In total you need:' }));
+  if (plan.items.length || plan.money.length) {
+    needs.append(el('ul', { class: 'reqs' },
+      plan.items.map((r) => el('li', { class: 'req item-req', title: r.item.name },
+        icon(r.item, 'req-icon'), el('span', { class: 'what', text: r.item.name }), el('span', { class: 'n', text: '×' + r.count }))),
+      plan.money.map((r) => el('li', { class: 'req item-req' },
+        icon(r.item, 'req-icon'), el('span', { class: 'what', text: r.item.name }), el('span', { class: 'n', text: r.count.toLocaleString() })))));
+  } else {
+    needs.append(el('p', { class: 'muted small', text: 'No items.' }));
+  }
+  const checks = [
+    ...plan.traders.map((t) => `${t.name} ${t.requirementType === 'reputation' ? 'reputation' : 'loyalty level'} ${t.value}`),
+    ...plan.skills.map((k) => `${k.name} skill level ${k.level}`),
+  ];
+  if (checks.length) needs.append(el('p', { class: 'small', text: 'Also check: ' + checks.join(', ') + '.' }));
+  if (plan.buildTime) needs.append(el('p', { class: 'muted small', text: `Total build time: ${formatDuration(plan.buildTime)}` }));
+  box.append(needs);
+
+  box.append(el('p', { class: 'muted small', text: "The overlay can't see your stash, so it can't tell what you already have. Confirm once you've built these in game." }));
+  box.append(el('div', { class: 'actions' },
+    el('button', { class: 'upgrade-btn', disabled: plan.problems.length > 0, text: `Confirm: upgrade all ${plan.steps.length} level${plan.steps.length === 1 ? '' : 's'}`, onclick: () => applyHideoutPlanNow(s, plan) }),
+    el('button', { text: 'Cancel', onclick: () => { confirmStation = null; renderHideout(); } })));
+  return box;
+}
+
 function stationPanel(s) {
   const built = progress.hideout[s.id] || 0;
   const max = stationMax(s);
@@ -329,21 +404,34 @@ function stationPanel(s) {
   const next = levels.find((l) => l.level === built + 1);
   const later = levels.filter((l) => l.level > built + 1);
 
-  const setLevel = (lvl) => {
-    progress.hideout[s.id] = Math.max(0, Math.min(max, lvl));
-    saveProgress();
-    recompute();
-    renderHideout();
-  };
-
   const panel = el('div', { class: 'bunker-panel' });
   if (next) {
+    const plan = KeepLogic.planHideoutUpgrade(gameData.hideoutStations, progress.hideout, s.id, next.level);
+    const extra = plan.prerequisites;
+    const label = (built === 0 ? 'Build' : `Upgrade to level ${next.level}`) + (extra ? ` (+${extra} module${extra === 1 ? '' : 's'})` : '');
     panel.append(
       el('div', { class: 'panel-head' },
         el('b', { text: built === 0 ? `Build ${s.name}` : `Upgrade to level ${next.level}` }),
         el('span', { class: 'muted small', text: next.constructionTime == null ? '' : '⏱ ' + formatDuration(next.constructionTime) })),
-      requirementList(next),
-      el('button', { class: 'upgrade-btn', text: built === 0 ? 'Build' : `Upgrade to level ${next.level}`, onclick: () => setLevel(built + 1) }));
+      requirementList(next));
+    if (confirmStation === s.id) {
+      panel.append(upgradeConfirmation(s, plan, next.level));
+    } else {
+      panel.append(el('button', {
+        class: 'upgrade-btn',
+        text: label,
+        title: extra ? 'Shows the modules that will also be built before anything changes' : null,
+        // Nothing else needed: upgrade straight away, as before.
+        onclick: () => {
+          if (extra || plan.problems.length) {
+            confirmStation = s.id;
+            renderHideout();
+          } else {
+            applyHideoutPlanNow(s, plan);
+          }
+        },
+      }));
+    }
   } else {
     panel.append(el('div', { class: 'panel-head' }, el('b', { text: 'Fully upgraded' })),
       el('p', { class: 'muted small', text: 'Nothing left to collect for this module.' }));
@@ -356,7 +444,18 @@ function stationPanel(s) {
         requirementList(l)))));
   }
   if (built > 0) {
-    panel.append(el('button', { class: 'link-btn', text: `Undo: set back to level ${built - 1}`, onclick: () => setLevel(built - 1) }));
+    panel.append(el('button', {
+      class: 'link-btn',
+      text: `Set ${s.name} back to ${levelText(built - 1)}`,
+      onclick: () => {
+        lastHideoutChange = { before: { [s.id]: built }, text: `Set ${s.name} back to ${levelText(built - 1)}.` };
+        progress.hideout[s.id] = built - 1;
+        confirmStation = null;
+        saveProgress();
+        recompute();
+        renderHideout();
+      },
+    }));
   }
   return panel;
 }
@@ -379,6 +478,12 @@ function renderHideout() {
     $('#hideout-summary').textContent = '';
     return;
   }
+  if (lastHideoutChange) {
+    box.append(el('div', { class: 'undo-bar' },
+      el('span', { text: lastHideoutChange.text }),
+      el('button', { text: 'Undo', onclick: undoHideoutChange }),
+      el('button', { class: 'link-btn', text: 'Dismiss', onclick: () => { lastHideoutChange = null; renderHideout(); } })));
+  }
   let maxed = 0;
   for (const s of stations) {
     const built = progress.hideout[s.id] || 0;
@@ -393,6 +498,7 @@ function renderHideout() {
       el('span', { class: 'mstate', text: built >= max ? 'MAX' : built === 0 ? 'NOT BUILT' : `LVL ${built}/${max}` }));
     tile.addEventListener('click', () => {
       openStation = isOpen ? null : s.id;
+      confirmStation = null;
       renderHideout();
     });
     box.append(tile);

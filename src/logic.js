@@ -279,7 +279,183 @@
     };
   }
 
+  // ---------- hideout: upgrade including prerequisites ----------
+
+  // Works out every module level that has to be built before `stationId` can
+  // reach `targetLevel`, given the levels already built (`built`: id -> level).
+  // Each step is one level of one module; steps come in an order that can be
+  // built: a step's own earlier level and every module level it requires come
+  // before it. Modules are only raised to the lowest level actually required.
+  //
+  // Returns {
+  //   steps: [{ stationId, name, level }],          in build order
+  //   groups: [{ stationId, name, from, to }],      consecutive steps merged, for display
+  //   prerequisites: number of modules other than the target that get upgraded,
+  //   items: [{ item, count }], money: [{ item, count }],
+  //   traders: [{ name, value, requirementType }], skills: [{ name, level }],
+  //   buildTime: seconds (null if unknown), problems: [text]
+  // }
+  function planHideoutUpgrade(stations, built, stationId, targetLevel) {
+    const byId = new Map((stations || []).map((st) => [st.id, st]));
+    const levelOf = (id) => (built && built[id]) || 0;
+    const done = new Set(); // "id:level" already planned
+    const inProgress = new Set(); // for spotting circular requirements
+    const steps = [];
+    const problems = [];
+
+    function visit(id, level) {
+      if (level <= levelOf(id)) return;
+      const key = id + ':' + level;
+      if (done.has(key)) return;
+      const st = byId.get(id);
+      if (!st) {
+        problems.push(`A required module (${id}) is missing from the game data.`);
+        done.add(key);
+        return;
+      }
+      const lvl = (st.levels || []).find((l) => l.level === level);
+      if (!lvl) {
+        problems.push(`${st.name} has no level ${level} in the game data.`);
+        done.add(key);
+        return;
+      }
+      if (inProgress.has(key)) {
+        problems.push(`${st.name} level ${level} requires itself through other modules.`);
+        return;
+      }
+      inProgress.add(key);
+      if (level - 1 > levelOf(id)) visit(id, level - 1);
+      for (const r of lvl.stationLevelRequirements || []) {
+        const rid = r && r.station && r.station.id;
+        if (rid) visit(rid, r.level);
+      }
+      inProgress.delete(key);
+      done.add(key);
+      steps.push({ stationId: id, name: st.name, level, data: lvl });
+    }
+
+    visit(stationId, targetLevel);
+    const ordered = keepModulesTogether(steps, stationId);
+
+    const groups = [];
+    for (const step of ordered) {
+      const last = groups[groups.length - 1];
+      if (last && last.stationId === step.stationId && last.to === step.level - 1) last.to = step.level;
+      else groups.push({ stationId: step.stationId, name: step.name, from: step.level - 1, to: step.level });
+    }
+
+    const itemTotals = new Map();
+    const traders = new Map();
+    const skills = new Map();
+    let buildTime = 0;
+    for (const step of ordered) {
+      const lvl = step.data;
+      for (const r of lvl.itemRequirements || []) {
+        if (!r || !r.item) continue;
+        const rec = itemTotals.get(r.item.id) || { item: r.item, count: 0 };
+        rec.count += r.count;
+        itemTotals.set(r.item.id, rec);
+      }
+      for (const r of lvl.traderRequirements || []) {
+        if (!r || !r.trader) continue;
+        const k = r.trader.name + '|' + (r.requirementType || 'level');
+        const prev = traders.get(k);
+        if (!prev || r.value > prev.value) traders.set(k, { name: r.trader.name, value: r.value, requirementType: r.requirementType || 'level' });
+      }
+      for (const r of lvl.skillRequirements || []) {
+        if (!r) continue;
+        const prev = skills.get(r.name);
+        if (!prev || r.level > prev.level) skills.set(r.name, { name: r.name, level: r.level });
+      }
+      if (buildTime != null) buildTime = lvl.constructionTime == null ? null : buildTime + lvl.constructionTime;
+    }
+    const all = Array.from(itemTotals.values()).sort((a, b) => a.item.name.localeCompare(b.item.name));
+
+    return {
+      steps: ordered.map(({ stationId: id, name, level }) => ({ stationId: id, name, level })),
+      groups,
+      prerequisites: new Set(steps.filter((x) => x.stationId !== stationId).map((x) => x.stationId)).size,
+      items: all.filter((r) => !CURRENCY_IDS.has(r.item.id)),
+      money: all.filter((r) => CURRENCY_IDS.has(r.item.id)),
+      traders: Array.from(traders.values()),
+      skills: Array.from(skills.values()),
+      buildTime: ordered.length ? buildTime : 0,
+      problems,
+    };
+  }
+
+  // Reorders planned steps so each module's levels stay together where the
+  // requirements allow it ("Vents 0 -> 2, then Generator 0 -> 2" rather than
+  // alternating). Modules that others depend on come first; the target is last.
+  // The result is still a valid build order: a step only comes once its own
+  // earlier level and every module level it requires are in place.
+  function keepModulesTogether(steps, targetId) {
+    const stations = [];
+    const needsOf = new Map(); // station -> stations its planned levels require
+    for (const st of steps) {
+      if (!needsOf.has(st.stationId)) { needsOf.set(st.stationId, new Set()); stations.push(st.stationId); }
+      for (const r of st.data.stationLevelRequirements || []) {
+        const rid = r && r.station && r.station.id;
+        if (rid && rid !== st.stationId) needsOf.get(st.stationId).add(rid);
+      }
+    }
+    // Rank modules: what they depend on first (depth-first; a circular pair
+    // just keeps the order it was found in).
+    const rank = new Map();
+    const seen = new Set();
+    const place = (id) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      for (const dep of needsOf.get(id) || []) if (needsOf.has(dep)) place(dep);
+      rank.set(id, rank.size);
+    };
+    for (const id of stations) if (id !== targetId) place(id);
+    place(targetId);
+
+    // Build in rank order, taking any step whose requirements are met.
+    // Each planned module starts at its built level (one below its first planned step).
+    const have = new Map();
+    const levelNow = (id) => have.get(id) || 0;
+    const firstLevel = new Map();
+    for (const st of steps) firstLevel.set(st.stationId, Math.min(firstLevel.get(st.stationId) ?? Infinity, st.level));
+    for (const [id, first] of firstLevel) have.set(id, first - 1);
+    const ready = (st) => levelNow(st.stationId) === st.level - 1 &&
+      (st.data.stationLevelRequirements || []).every((r) => {
+        const rid = r && r.station && r.station.id;
+        // Modules not in the plan already meet their requirement.
+        return !rid || !needsOf.has(rid) || levelNow(rid) >= r.level;
+      });
+    const remaining = steps.slice();
+    const out = [];
+    while (remaining.length) {
+      let best = -1;
+      for (let i = 0; i < remaining.length; i++) {
+        if (!ready(remaining[i])) continue;
+        if (best < 0 || rank.get(remaining[i].stationId) < rank.get(remaining[best].stationId) ||
+          (remaining[i].stationId === remaining[best].stationId && remaining[i].level < remaining[best].level)) best = i;
+      }
+      if (best < 0) return steps; // shouldn't happen; keep the original valid order
+      const [st] = remaining.splice(best, 1);
+      have.set(st.stationId, st.level);
+      out.push(st);
+    }
+    return out;
+  }
+
+  // Applies a plan to a copy of the built levels. Returns { levels, before },
+  // where `before` holds the previous level of every module it changed, so the
+  // whole batch can be undone in one go.
+  function applyHideoutPlan(built, plan) {
+    const levels = Object.assign({}, built);
+    const before = {};
+    for (const step of plan.steps) {
+      if (!(step.stationId in before)) before[step.stationId] = levels[step.stationId] || 0;
+      levels[step.stationId] = Math.max(levels[step.stationId] || 0, step.level);
+    }
+    return { levels, before };
+  }
+
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { isCurrency, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { isCurrency, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });
