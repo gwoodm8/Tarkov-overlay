@@ -1,0 +1,15 @@
+{"data":{
+"tasks":[
+ {"id":"t1","name":"Debut","kappaRequired":true,"factionName":"Any","minPlayerLevel":1,"wikiLink":null,"trader":{"name":"Prapor"},"taskRequirements":[],
+  "objectives":[{"id":"o1","type":"findItem","optional":false,"description":"Find","count":2,"foundInRaid":true,"items":[{"id":"i_sh","name":"Shotgun shells","shortName":"Shells","iconLink":null}]},
+                {"id":"o2","type":"giveItem","optional":false,"description":"Hand over","count":2,"foundInRaid":true,"items":[{"id":"i_sh","name":"Shotgun shells","shortName":"Shells","iconLink":null}]}]},
+ {"id":"t2","name":"Background Check","kappaRequired":false,"factionName":"Any","minPlayerLevel":2,"wikiLink":null,"trader":{"name":"Prapor"},"taskRequirements":[{"task":{"id":"t1"}}],
+  "objectives":[{"id":"o3","type":"giveItem","optional":false,"description":"Hand over","count":3,"foundInRaid":false,"items":[{"id":"i_bolts","name":"Bolts","shortName":"Bolts","iconLink":null}]},
+                {"id":"o4","type":"giveItem","optional":false,"description":"Money","count":50000,"foundInRaid":false,"items":[{"id":"5449016a4bdc2d6f028b456f","name":"Roubles","shortName":"RUB","iconLink":null}]}]},
+ {"id":"t3","name":"USEC Only","kappaRequired":true,"factionName":"USEC","minPlayerLevel":5,"wikiLink":null,"trader":{"name":"Therapist"},"taskRequirements":[{"task":{"id":"t2"}}],
+  "objectives":[{"id":"o5","type":"giveItem","optional":false,"description":"Any flash drive","count":1,"foundInRaid":true,"items":[{"id":"i_fd1","name":"Secure Flash drive","shortName":"Flash","iconLink":null},{"id":"i_fd2","name":"Secure Flash drive v2","shortName":"Flash2","iconLink":null}]},
+                {"id":"o6","type":"giveItem","optional":true,"description":"Optional","count":1,"foundInRaid":false,"items":[{"id":"i_bolts","name":"Bolts","shortName":"Bolts","iconLink":null}]}]}
+],
+"hideoutStations":[
+ {"id":"s1","name":"Workbench","levels":[{"level":1,"itemRequirements":[{"count":5,"item":{"id":"i_bolts","name":"Bolts","shortName":"Bolts","iconLink":null}}]},{"level":2,"itemRequirements":[{"count":2,"item":{"id":"i_gas","name":"Gas analyzer","shortName":"GasAn","iconLink":null}},{"count":200000,"item":{"id":"5449016a4bdc2d6f028b456f","name":"Roubles","shortName":"RUB","iconLink":null}}]}]}
+]}}

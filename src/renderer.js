@@ -1,0 +1,401 @@
+/* global KeepLogic */
+const api = window.overlay;
+const $ = (sel) => document.querySelector(sel);
+
+let gameData = null;
+let progress = KeepLogic.normalizeProgress(null);
+let needs = [];
+
+// ---------- helpers ----------
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+function setStatus(msg, isError) {
+  const s = $('#status');
+  s.textContent = msg || '';
+  s.classList.toggle('error', !!isError);
+}
+
+let saveTimer = null;
+function saveProgress() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => api.saveProgress(progress), 300);
+}
+
+function recompute() {
+  needs = gameData ? KeepLogic.buildNeeds(gameData, progress) : [];
+  renderSearch();
+  renderKeep();
+}
+
+// "3", "3 + 1?" or "1?" where "?" marks a hand-in that any of several items can fill.
+function countText(rec) {
+  if (!rec.altTotal) return String(rec.total);
+  return rec.total ? `${rec.total} + ${rec.altTotal}?` : `${rec.altTotal}?`;
+}
+
+function icon(item, cls) {
+  return item.iconLink ? el('img', { src: item.iconLink, alt: '', class: cls, loading: 'lazy' }) : el('span');
+}
+
+// ---------- item card ----------
+function itemCard(rec) {
+  const entries = rec.entries.map((e) =>
+    el('li', null,
+      el('span', { class: 'tag ' + e.kind, text: e.kind === 'quest' ? 'QUEST' : 'HIDEOUT' }),
+      el('span', { class: 'what' },
+        e.label + ' ',
+        el('em', { text: e.sub + (e.optional ? ' · optional' : '') + (e.alternatives ? ` · any of ${e.alternatives} items` : '') })),
+      e.fir ? el('span', { class: 'tag fir', text: 'FIR' }) : null,
+      el('span', { class: 'n', text: '×' + e.count })));
+
+  return el('div', { class: 'item' },
+    el('div', { class: 'item-head' },
+      icon(rec.item),
+      el('div', { class: 'item-name' },
+        el('b', { text: rec.item.name }),
+        el('span', { text: rec.item.shortName })),
+      el('div', { class: 'item-count' },
+        'KEEP ' + countText(rec),
+        rec.firTotal ? el('small', { text: `${rec.firTotal} found in raid` }) : null,
+        rec.altTotal ? el('small', { text: `+${rec.altTotal} if picked over alternatives` }) : null)),
+    el('ul', { class: 'entries' }, entries));
+}
+
+// ---------- search tab ----------
+function renderSearch() {
+  const q = $('#search').value;
+  const box = $('#search-results');
+  box.replaceChildren();
+  if (!gameData) return;
+  if (!q.trim()) {
+    box.append(el('p', { class: 'muted small', text: `${needs.length} different items are still needed. Start typing to check one.` }));
+    return;
+  }
+  const hits = KeepLogic.searchNeeds(needs, q).slice(0, 25);
+  if (!hits.length) {
+    box.append(el('div', { class: 'verdict', text: `Nothing matching "${q.trim()}" is needed for your remaining quests or hideout. Safe to sell.` }));
+    return;
+  }
+  box.append(...hits.map(itemCard));
+}
+
+// ---------- keep list tab ----------
+function renderKeep() {
+  const box = $('#keep-list');
+  box.replaceChildren();
+  if (!gameData) return;
+  const firOnly = $('#keep-fir').checked;
+  let list = $('#keep-filter').value.trim() ? KeepLogic.searchNeeds(needs, $('#keep-filter').value) : needs.slice();
+  if (firOnly) list = list.filter((r) => r.firTotal > 0 || r.entries.some((e) => e.fir));
+  if ($('#keep-sort').value === 'count') list.sort((a, b) => b.total + b.altTotal - (a.total + a.altTotal));
+
+  $('#keep-summary').textContent = `${list.length} items · ${list.reduce((s, r) => s + r.total, 0)} pieces in total`;
+
+  for (const rec of list) {
+    const row = el('div', { class: 'row-item', title: 'Show details' },
+      icon(rec.item),
+      el('span', { class: 'nm', text: rec.item.name }),
+      el('span', { class: 'ct' }, '×' + countText(rec), rec.firTotal ? el('span', { class: 'f', text: `${rec.firTotal} FIR` }) : null));
+    row.addEventListener('click', () => {
+      $('#search').value = rec.item.name;
+      switchTab('search');
+      renderSearch();
+    });
+    box.append(row);
+  }
+}
+
+// ---------- quests tab ----------
+function renderQuests() {
+  const box = $('#quest-list');
+  box.replaceChildren();
+  if (!gameData) return;
+  const filter = $('#quest-filter').value.trim().toLowerCase();
+  const itemsOnly = $('#quest-items-only').checked;
+  const hideDone = $('#quest-hide-done').checked;
+
+  const byTrader = new Map();
+  for (const t of gameData.tasks) {
+    const trader = t.trader ? t.trader.name : 'Other';
+    const f = t.factionName;
+    if (progress.faction !== 'Any' && f && f !== 'Any' && f !== progress.faction) continue;
+    if (itemsOnly && !KeepLogic.itemNeedsFromTask(t).length) continue;
+    if (hideDone && progress.completedTasks[t.id]) continue;
+    if (filter && !t.name.toLowerCase().includes(filter) && !trader.toLowerCase().includes(filter)) continue;
+    if (!byTrader.has(trader)) byTrader.set(trader, []);
+    byTrader.get(trader).push(t);
+  }
+
+  for (const [trader, tasks] of [...byTrader].sort((a, b) => a[0].localeCompare(b[0]))) {
+    box.append(el('div', { class: 'trader', text: trader }));
+    tasks.sort((a, b) => (a.minPlayerLevel || 0) - (b.minPlayerLevel || 0) || a.name.localeCompare(b.name));
+    for (const t of tasks) {
+      const done = !!progress.completedTasks[t.id];
+      const cb = el('input', { type: 'checkbox' });
+      cb.checked = done;
+      const row = el('label', { class: 'quest' + (done ? ' done' : '') },
+        cb,
+        el('span', { class: 'qn', text: t.name }),
+        t.kappaRequired ? el('span', { class: 'qk', title: 'Needed for Kappa', text: 'κ' }) : null,
+        progress.activeTasks[t.id] && !done ? el('span', { class: 'tag active', text: 'ACTIVE' }) : null);
+      cb.addEventListener('click', (ev) => {
+        const ids = [t.id];
+        if (cb.checked && ev.shiftKey) ids.push(...KeepLogic.prerequisites(gameData.tasks, t.id));
+        for (const id of ids) {
+          if (cb.checked) {
+            progress.completedTasks[id] = true;
+            delete progress.activeTasks[id];
+          } else delete progress.completedTasks[id];
+        }
+        saveProgress();
+        recompute();
+        renderQuests();
+      });
+      box.append(row);
+    }
+  }
+  if (!box.children.length) box.append(el('p', { class: 'muted small', text: 'No quests match.' }));
+}
+
+// ---------- screen scan ----------
+// Quests seen across the scans of this session (scroll, scan again, they add up).
+let scanSession = null; // { found: Map(taskId -> {task, line}), scans: number }
+
+function bindScan(hotkey) {
+  $('#scan-hint').textContent = `or press ${hotkey} with the in-game Tasks screen open`;
+  $('#btn-scan').addEventListener('click', () => api.scan());
+  api.onScanState(({ busy }) => {
+    $('#btn-scan').disabled = busy;
+    if (busy) setStatus('Scanning the screen…');
+  });
+  api.onScanResult(handleScanResult);
+}
+
+function handleScanResult(res) {
+  switchTab('quests');
+  if (res.error) {
+    setStatus('Scan failed: ' + res.error, true);
+    return;
+  }
+  setStatus('');
+  if (!gameData) return;
+  const matches = KeepLogic.matchTasksInText(res.text, gameData.tasks, progress.faction);
+  if (!scanSession) scanSession = { found: new Map(), scans: 0 };
+  scanSession.scans++;
+  let added = 0;
+  for (const m of matches) {
+    if (!scanSession.found.has(m.task.id)) added++;
+    scanSession.found.set(m.task.id, m);
+  }
+  scanSession.lastAdded = added;
+  scanSession.lastSeen = matches.length;
+  renderScanPanel();
+}
+
+function renderScanPanel() {
+  const panel = $('#scan-panel');
+  panel.replaceChildren();
+  panel.classList.toggle('hidden', !scanSession);
+  if (!scanSession) return;
+
+  const found = [...scanSession.found.values()].sort((a, b) => a.task.name.localeCompare(b.task.name));
+  const close = () => { scanSession = null; renderScanPanel(); };
+
+  if (!found.length) {
+    panel.append(
+      el('h4', { text: 'No quest names found' }),
+      el('p', { class: 'muted small', text: 'Open the Tasks screen in game (Character → Tasks) so the quest list is on screen, then scan again. The game must be in Borderless mode and in English, on the monitor your mouse is on.' }),
+      el('div', { class: 'actions' },
+        el('button', { onclick: () => api.scan(), text: 'Scan again' }),
+        el('button', { onclick: close, text: 'Close' })));
+    return;
+  }
+
+  const plan = KeepLogic.planFromActive(gameData.tasks, found.map((m) => m.task.id), progress.completedTasks);
+  const scansText = scanSession.scans > 1 ? ` over ${scanSession.scans} scans (last scan: ${scanSession.lastAdded} new)` : '';
+
+  panel.append(el('h4', { text: `Found ${found.length} active quest${found.length === 1 ? '' : 's'}${scansText}` }));
+  panel.append(el('p', { class: 'muted small', text: 'Remove any the scan misread. If the list scrolls, scroll in game and scan again to add the rest.' }));
+  panel.append(el('ul', null, found.map((m) =>
+    el('li', { title: 'Read as: ' + m.line },
+      el('span', { class: 'nm' }, m.task.name, ' ', el('span', { class: 'tr', text: m.task.trader ? m.task.trader.name : '' })),
+      el('button', { title: 'Not active: remove', text: '×', onclick: () => { scanSession.found.delete(m.task.id); renderScanPanel(); } })))));
+
+  const doneList = el('details', null,
+    el('summary', { text: `Will tick ${plan.newlyDone.length} earlier quest${plan.newlyDone.length === 1 ? '' : 's'} as done` + (plan.alreadyDone ? ` (${plan.alreadyDone} already ticked)` : '') }),
+    el('ul', null, plan.newlyDone.sort((a, b) => a.name.localeCompare(b.name)).map((t) =>
+      el('li', null, el('span', { class: 'nm' }, t.name, ' ', el('span', { class: 'tr', text: t.trader ? t.trader.name : '' }))))));
+  panel.append(doneList);
+  if (plan.untick.length) {
+    panel.append(el('p', { class: 'small', text: `Will untick ${plan.untick.length} quest${plan.untick.length === 1 ? '' : 's'} you had ticked, because they are still active: ${plan.untick.map((t) => t.name).join(', ')}` }));
+  }
+
+  panel.append(el('div', { class: 'actions' },
+    el('button', { class: 'primary', text: 'Apply', onclick: () => applyScan(found, plan) }),
+    el('button', { text: 'Scan again (add)', onclick: () => api.scan() }),
+    el('button', { text: 'Cancel', onclick: close })));
+}
+
+function applyScan(found, plan) {
+  progress.activeTasks = {};
+  for (const m of found) {
+    progress.activeTasks[m.task.id] = true;
+    delete progress.completedTasks[m.task.id];
+  }
+  for (const t of plan.newlyDone) progress.completedTasks[t.id] = true;
+  saveProgress();
+  scanSession = null;
+  renderScanPanel();
+  recompute();
+  renderQuests();
+  setStatus(`Scan applied: ${plan.newlyDone.length} quests ticked as done, ${found.length} marked active. Tick finished end-of-chain quests by hand.`);
+}
+
+// ---------- hideout tab ----------
+function renderHideout() {
+  const box = $('#hideout-list');
+  box.replaceChildren();
+  if (!gameData) return;
+  const stations = gameData.hideoutStations.slice().sort((a, b) => a.name.localeCompare(b.name));
+  for (const s of stations) {
+    const max = Math.max(0, ...s.levels.map((l) => l.level));
+    const sel = el('select');
+    for (let i = 0; i <= max; i++) {
+      sel.append(el('option', { value: i, text: i === 0 ? 'Not built' : (i === max ? `Level ${i} (max)` : `Level ${i}`) }));
+    }
+    sel.value = String(progress.hideout[s.id] || 0);
+    sel.addEventListener('change', () => {
+      progress.hideout[s.id] = Number(sel.value);
+      saveProgress();
+      recompute();
+    });
+    box.append(el('div', { class: 'station' }, el('span', { text: s.name }), sel));
+  }
+}
+
+// ---------- settings tab ----------
+function syncSettingsForm() {
+  $('#set-mode').value = progress.gameMode;
+  $('#set-faction').value = progress.faction;
+  $('#set-quests').checked = progress.showQuests;
+  $('#set-hideout').checked = progress.showHideout;
+  $('#set-kappa').checked = progress.kappaOnly;
+  $('#set-optional').checked = progress.includeOptional;
+}
+
+function bindSettings() {
+  const bindCheck = (id, key) => $(id).addEventListener('change', (e) => {
+    progress[key] = e.target.checked;
+    saveProgress();
+    recompute();
+  });
+  bindCheck('#set-quests', 'showQuests');
+  bindCheck('#set-hideout', 'showHideout');
+  bindCheck('#set-kappa', 'kappaOnly');
+  bindCheck('#set-optional', 'includeOptional');
+
+  $('#set-faction').addEventListener('change', (e) => {
+    progress.faction = e.target.value;
+    saveProgress();
+    recompute();
+    renderQuests();
+  });
+  $('#set-mode').addEventListener('change', (e) => {
+    progress.gameMode = e.target.value;
+    saveProgress();
+    loadData(false);
+  });
+  $('#set-opacity').addEventListener('input', (e) => api.setOpacity(e.target.value));
+  $('#btn-refresh').addEventListener('click', () => loadData(true));
+  $('#btn-reset').addEventListener('click', () => {
+    if (!confirm('Clear all ticked quests and hideout levels?')) return;
+    progress.completedTasks = {};
+    progress.hideout = {};
+    saveProgress();
+    recompute();
+    renderQuests();
+    renderHideout();
+  });
+}
+
+// ---------- tabs, title bar, hotkeys ----------
+function switchTab(name) {
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name));
+  if (name === 'search') $('#search').focus();
+}
+
+function bindChrome() {
+  document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  $('#search').addEventListener('input', renderSearch);
+  $('#search').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if ($('#search').value) { $('#search').value = ''; renderSearch(); } else api.hide();
+    }
+  });
+  $('#keep-filter').addEventListener('input', renderKeep);
+  $('#keep-sort').addEventListener('change', renderKeep);
+  $('#keep-fir').addEventListener('change', renderKeep);
+  $('#quest-filter').addEventListener('input', renderQuests);
+  $('#quest-items-only').addEventListener('change', renderQuests);
+  $('#quest-hide-done').addEventListener('change', renderQuests);
+  $('#btn-hide').addEventListener('click', () => api.hide());
+  $('#btn-quit').addEventListener('click', () => api.quit());
+  $('#btn-lock').addEventListener('click', () => api.setClickThrough(true));
+
+  api.onFocusSearch(() => {
+    switchTab('search');
+    $('#search').select();
+  });
+  api.onClickThrough((on) => $('#lock-badge').classList.toggle('hidden', !on));
+}
+
+// ---------- data ----------
+async function loadData(force) {
+  setStatus(force ? 'Refreshing game data from tarkov.dev…' : 'Loading game data…');
+  try {
+    const res = await api.getData(progress.gameMode, force);
+    gameData = res.data;
+    const when = new Date(res.fetchedAt).toLocaleString();
+    setStatus(res.warning ? `${res.warning} (using data from ${when})` : '', !!res.warning);
+    recompute();
+    renderQuests();
+    renderHideout();
+  } catch (err) {
+    setStatus('Could not load game data: ' + err.message + '. Check your internet connection, then Settings → Refresh.', true);
+  }
+}
+
+async function init() {
+  progress = KeepLogic.normalizeProgress(await api.getProgress());
+  syncSettingsForm();
+  $('#set-opacity').value = await api.getOpacity();
+  const keys = await api.getHotkeys();
+  const fmt = (k) => k.replace('CommandOrControl', 'Ctrl');
+  $('#hotkeys').replaceChildren(
+    el('div', { text: `${fmt(keys.toggle)}: show / hide overlay` }),
+    el('div', { text: `${fmt(keys.search)}: jump to item search` }),
+    el('div', { text: `${fmt(keys.clickThrough)}: toggle click-through` }),
+    el('div', { text: `${fmt(keys.scan)}: scan the in-game Tasks screen` }));
+  bindScan(fmt(keys.scan));
+  bindChrome();
+  bindSettings();
+  await loadData(false);
+  $('#search').focus();
+}
+
+init();

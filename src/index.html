@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'">
+  <title>Tarkov Keep Overlay</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header id="titlebar">
+      <span class="title">KEEP OR SELL?</span>
+      <span id="lock-badge" class="badge hidden" title="Clicks pass through to the game">CLICK-THROUGH</span>
+      <span class="spacer"></span>
+      <button id="btn-lock" class="icon" title="Click-through (lets clicks reach the game)">🔒</button>
+      <button id="btn-hide" class="icon" title="Hide (use the hotkey to bring it back)">–</button>
+      <button id="btn-quit" class="icon" title="Quit">×</button>
+    </header>
+
+    <nav id="tabs">
+      <button data-tab="search" class="active">Search</button>
+      <button data-tab="keep">Keep list</button>
+      <button data-tab="quests">Quests</button>
+      <button data-tab="hideout">Hideout</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+
+    <div id="status"></div>
+
+    <main>
+      <section id="tab-search" class="tab active">
+        <input id="search" type="search" placeholder="Type an item name, e.g. 'gas an' or 'salewa'…" autocomplete="off" spellcheck="false">
+        <div id="search-results" class="list"></div>
+      </section>
+
+      <section id="tab-keep" class="tab">
+        <div class="toolbar">
+          <input id="keep-filter" type="search" placeholder="Filter…" autocomplete="off">
+          <select id="keep-sort">
+            <option value="name">A–Z</option>
+            <option value="count">Most needed</option>
+          </select>
+          <label class="chk"><input type="checkbox" id="keep-fir"> FIR only</label>
+        </div>
+        <div id="keep-summary" class="muted small"></div>
+        <div id="keep-list" class="list"></div>
+      </section>
+
+      <section id="tab-quests" class="tab">
+        <div class="scan-bar">
+          <button id="btn-scan" title="Open the Tasks screen in game first">Scan task screen</button>
+          <span id="scan-hint" class="muted small"></span>
+        </div>
+        <div id="scan-panel" class="scan-panel hidden"></div>
+        <div class="toolbar">
+          <input id="quest-filter" type="search" placeholder="Find a quest or trader…" autocomplete="off">
+          <label class="chk" title="Hide quests that need no items"><input type="checkbox" id="quest-items-only" checked> Item quests</label>
+          <label class="chk"><input type="checkbox" id="quest-hide-done"> Hide done</label>
+        </div>
+        <p class="muted small">Tick quests you have finished. Shift-click also ticks every quest that leads to it. Quests the last scan saw as active are marked <span class="tag active">ACTIVE</span>.</p>
+        <div id="quest-list" class="list"></div>
+      </section>
+
+      <section id="tab-hideout" class="tab">
+        <p class="muted small">Set the level each module is already built to. Only higher levels count.</p>
+        <div id="hideout-list" class="list"></div>
+      </section>
+
+      <section id="tab-settings" class="tab">
+        <div class="field">
+          <label for="set-mode">Game mode</label>
+          <select id="set-mode">
+            <option value="regular">PvP</option>
+            <option value="pve">PvE</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="set-faction">Faction</label>
+          <select id="set-faction">
+            <option value="Any">Not set</option>
+            <option value="BEAR">BEAR</option>
+            <option value="USEC">USEC</option>
+          </select>
+        </div>
+        <label class="chk block"><input type="checkbox" id="set-quests"> Count quest items</label>
+        <label class="chk block"><input type="checkbox" id="set-hideout"> Count hideout items</label>
+        <label class="chk block"><input type="checkbox" id="set-kappa"> Only quests needed for Kappa</label>
+        <label class="chk block"><input type="checkbox" id="set-optional"> Include optional objectives</label>
+        <div class="field">
+          <label for="set-opacity">Opacity</label>
+          <input id="set-opacity" type="range" min="0.3" max="1" step="0.05">
+        </div>
+        <div class="field row">
+          <button id="btn-refresh">Refresh game data</button>
+          <button id="btn-reset" class="danger">Reset progress</button>
+        </div>
+        <div id="hotkeys" class="muted small"></div>
+        <p class="muted small">Data: tarkov.dev community API. This overlay never reads the game; it only shows public data and your own ticks.</p>
+      </section>
+    </main>
+  </div>
+  <script src="logic.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

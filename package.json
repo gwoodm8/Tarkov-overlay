@@ -1,0 +1,35 @@
+{
+  "name": "tarkov-keep-overlay",
+  "version": "1.0.0",
+  "description": "Always-on-top overlay showing which Escape from Tarkov items to keep for quests and hideout upgrades. Uses public tarkov.dev data; never reads or touches the game.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/logic.test.js",
+    "dist": "electron-builder --win portable"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "local.tarkov-keep-overlay",
+    "productName": "Tarkov Keep Overlay",
+    "files": [
+      "src/**/*"
+    ],
+    "win": {
+      "target": "portable"
+    },
+    "asarUnpack": [
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**",
+      "node_modules/@tesseract.js-data/**"
+    ]
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "tesseract.js": "^7.0.0"
+  }
+}

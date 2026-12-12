@@ -1,0 +1,221 @@
+// Electron main process: an always-on-top window plus global hotkeys.
+// This app never reads game memory, files or packets. It only shows public
+// data from api.tarkov.dev, so there is nothing for anti-cheat to detect.
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } = require('electron');
+const { scanScreen, shutdownOcr } = require('./scan');
+const path = require('path');
+const fs = require('fs');
+
+const API_URL = 'https://api.tarkov.dev/graphql';
+const CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000; // refresh game data every 6 hours
+
+const QUERY = `
+query KeepData($gm: GameMode) {
+  tasks(lang: en, gameMode: $gm) {
+    id name kappaRequired lightkeeperRequired factionName minPlayerLevel wikiLink
+    trader { name }
+    taskRequirements { task { id } status }
+    objectives {
+      id type optional description
+      ... on TaskObjectiveItem {
+        count foundInRaid
+        items { id name shortName iconLink }
+      }
+    }
+  }
+  hideoutStations(lang: en, gameMode: $gm) {
+    id name
+    levels {
+      level
+      itemRequirements { count item { id name shortName iconLink } }
+    }
+  }
+}`;
+
+const HOTKEYS = {
+  toggle: 'CommandOrControl+Shift+K',
+  search: 'CommandOrControl+Shift+F',
+  clickThrough: 'CommandOrControl+Shift+L',
+  scan: 'CommandOrControl+Shift+S',
+};
+
+let win = null;
+let clickThrough = false;
+
+const dataDir = () => app.getPath('userData');
+const file = (name) => path.join(dataDir(), name);
+
+function readJson(name, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(file(name), 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(name, value) {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.writeFileSync(file(name), JSON.stringify(value));
+}
+
+async function fetchGameData(gameMode) {
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ query: QUERY, variables: { gm: gameMode } }),
+  });
+  if (!res.ok) throw new Error(`tarkov.dev answered HTTP ${res.status}`);
+  const json = await res.json();
+  if (json.errors && !json.data) throw new Error(json.errors.map((e) => e.message).join('; '));
+  return json.data;
+}
+
+async function getGameData(gameMode, force) {
+  const mode = gameMode === 'pve' ? 'pve' : 'regular';
+  // For development: load a saved API response instead of calling tarkov.dev.
+  if (process.env.TKO_DATA_FILE) {
+    const data = JSON.parse(fs.readFileSync(process.env.TKO_DATA_FILE, 'utf8'));
+    return { fetchedAt: Date.now(), gameMode: mode, data: data.data || data, source: 'file' };
+  }
+  const cacheName = `cache-${mode}.json`;
+  const cached = readJson(cacheName, null);
+  const fresh = cached && Date.now() - cached.fetchedAt < CACHE_MAX_AGE_MS;
+  if (cached && fresh && !force) return { ...cached, source: 'cache' };
+  try {
+    const data = await fetchGameData(mode);
+    const record = { fetchedAt: Date.now(), gameMode: mode, data };
+    writeJson(cacheName, record);
+    return { ...record, source: 'network' };
+  } catch (err) {
+    if (cached) return { ...cached, source: 'cache', warning: `Could not refresh: ${err.message}` };
+    throw err;
+  }
+}
+
+function createWindow() {
+  const settings = readJson('window.json', {});
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = settings.width || 420;
+  const height = settings.height || 640;
+
+  win = new BrowserWindow({
+    width,
+    height,
+    x: settings.x ?? area.x + area.width - width - 20,
+    y: settings.y ?? area.y + 80,
+    minWidth: 320,
+    minHeight: 240,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    resizable: true,
+    show: false,
+    backgroundColor: '#00000000',
+    title: 'Tarkov Keep Overlay',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  // 'screen-saver' keeps it above borderless fullscreen games.
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.setOpacity(settings.opacity || 0.95);
+  win.loadFile(path.join(__dirname, 'index.html'));
+  win.once('ready-to-show', () => win.show());
+
+  const saveBounds = () => {
+    if (!win || win.isDestroyed()) return;
+    writeJson('window.json', { ...readJson('window.json', {}), ...win.getBounds() });
+  };
+  win.on('moved', saveBounds);
+  win.on('resized', saveBounds);
+
+  // Open links (wiki) in the normal browser, never inside the overlay.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+}
+
+function setClickThrough(on) {
+  clickThrough = on;
+  win.setIgnoreMouseEvents(on, { forward: true });
+  win.webContents.send('click-through', on);
+}
+
+function registerHotkeys() {
+  globalShortcut.register(HOTKEYS.toggle, () => {
+    if (win.isVisible()) win.hide();
+    else win.showInactive();
+  });
+  globalShortcut.register(HOTKEYS.search, () => {
+    if (clickThrough) setClickThrough(false);
+    win.show();
+    win.focus();
+    win.webContents.send('focus-search');
+  });
+  globalShortcut.register(HOTKEYS.clickThrough, () => setClickThrough(!clickThrough));
+  globalShortcut.register(HOTKEYS.scan, () => runScan());
+}
+
+// Screen scan: hide the overlay, take a screenshot of the monitor the mouse is
+// on, read the text, then show the overlay again with the result.
+let scanning = false;
+async function runScan() {
+  if (scanning || !win) return;
+  scanning = true;
+  const wasVisible = win.isVisible();
+  try {
+    win.webContents.send('scan-state', { busy: true });
+    if (wasVisible) {
+      win.hide();
+      await new Promise((r) => setTimeout(r, 250)); // let the window disappear first
+    }
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const result = await scanScreen(display, { saveDebugTo: process.env.TKO_SCAN_DEBUG ? dataDir() : null });
+    win.webContents.send('scan-result', result);
+  } catch (err) {
+    win.webContents.send('scan-result', { error: err.message });
+  } finally {
+    scanning = false;
+    if (clickThrough) setClickThrough(false);
+    win.show();
+    win.webContents.send('scan-state', { busy: false });
+  }
+}
+
+ipcMain.handle('get-data', (_e, gameMode, force) => getGameData(gameMode, force));
+ipcMain.handle('get-progress', () => readJson('progress.json', null));
+ipcMain.handle('save-progress', (_e, progress) => writeJson('progress.json', progress));
+ipcMain.handle('get-hotkeys', () => HOTKEYS);
+ipcMain.handle('get-opacity', () => win.getOpacity());
+ipcMain.handle('set-opacity', (_e, value) => {
+  const v = Math.min(1, Math.max(0.3, Number(value) || 0.95));
+  win.setOpacity(v);
+  writeJson('window.json', { ...readJson('window.json', {}), opacity: v });
+});
+ipcMain.handle('set-click-through', (_e, on) => setClickThrough(!!on));
+ipcMain.handle('scan', () => runScan());
+ipcMain.handle('hide', () => win.hide());
+ipcMain.handle('quit', () => app.quit());
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => win && win.show());
+  app.whenReady().then(() => {
+    createWindow();
+    registerHotkeys();
+  });
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+    shutdownOcr();
+  });
+  app.on('window-all-closed', () => app.quit());
+}

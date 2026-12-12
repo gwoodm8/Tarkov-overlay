@@ -1,0 +1,75 @@
+# Tarkov Keep Overlay
+
+A small always-on-top window for Escape from Tarkov that answers one question: **should I keep this item or sell it?**
+It lists every item you still need for your unfinished quests and hideout upgrades.
+
+## What it does
+
+- **Search**: type part of an item's name (`gas an`, `salewa`, `bolts`) and see how many to keep, which quests and hideout levels need them, and whether they must be **Found in Raid (FIR)**. If nothing needs the item, it says it is safe to sell.
+- **Keep list**: every item you still need, with totals. Sort by count, filter to FIR only.
+- **Quests**: tick quests you have finished. **Shift-click** a quest to tick every quest before it in its chain too, so you can catch up fast.
+- **Screen scan**: open the in-game Tasks screen and press `Ctrl+Shift+S`. The overlay reads your active quests off the screen and ticks every quest that had to be finished before them (see below).
+- **Hideout**: set each module's current level. Only higher levels count.
+- **Settings**: PvP or PvE data, BEAR or USEC (hides the other faction's quests), Kappa-only mode, optional objectives, window opacity.
+
+Quest and hideout data comes from the community [tarkov.dev](https://tarkov.dev) API and refreshes every 6 hours (or on demand). Your progress is saved on your computer.
+
+## Is it safe to use with BattlEye?
+
+The app never reads the game's memory, files or network traffic. It is a separate window that shows public data, like a wiki page on a second monitor. It has no way to know what is in your stash: you look the item up yourself.
+
+The only time it looks at the game is the screen scan, and only when you press the hotkey. It takes an ordinary screenshot of your monitor, the way OBS or Discord screen share does, and reads the text on your own PC. Screen-reading tools like this have been used by players for years, but Battlestate has not officially approved any of them, so no third-party tool can promise zero risk.
+
+## Setup (Windows)
+
+1. Install [Node.js](https://nodejs.org) (the LTS version).
+2. Open a terminal in this folder and run:
+   ```
+   npm install
+   npm start
+   ```
+3. Optional: build a single `.exe` you can launch without a terminal:
+   ```
+   npm run dist
+   ```
+   The file appears in `dist/`.
+
+**Set Tarkov to *Borderless* (Settings → Graphics → Screen mode).** An overlay cannot draw over exclusive *Fullscreen* mode.
+
+## Hotkeys
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+Shift+K` | Show or hide the overlay |
+| `Ctrl+Shift+F` | Show the overlay and jump to the search box |
+| `Ctrl+Shift+L` | Click-through on/off (clicks go to the game while it stays visible) |
+| `Ctrl+Shift+S` | Scan the in-game Tasks screen |
+| `Esc` (in search) | Clear the search, then hide |
+
+Drag the title bar to move it; drag the edges to resize. Position, size and opacity are remembered.
+
+## Screen scan
+
+1. In game, open **Character → Tasks** so your quest list is on screen.
+2. Press `Ctrl+Shift+S` (or **Scan task screen** on the Quests tab). The overlay hides for a moment, takes a screenshot of the monitor your mouse is on, and reads it. This takes a few seconds; nothing is uploaded.
+3. It lists the active quests it found and the earlier quests it will tick as done. Remove any it misread with ×.
+4. If your quest list scrolls, scroll in game and press **Scan again (add)**. Results add up.
+5. Press **Apply**.
+
+What it can and can't know: the Tasks screen shows only active quests. Every quest that had to be finished to unlock an active one gets ticked automatically. Finished quests that nothing active depends on, such as the last quest in a chain, aren't on screen, so tick those by hand.
+
+Needs: Borderless mode, the game in English, and the quest names visible. If a scan finds nothing, start the app with `TKO_SCAN_DEBUG=1` and it saves the screenshot it read (`last-scan-raw.png` and `last-scan-ocr.png`) in its settings folder (`%APPDATA%\tarkov-keep-overlay`).
+
+## How counts work
+
+- A quest that says *find X then hand over X* counts once, not twice.
+- When a hand-in accepts any one of several items, the count shows with a `?` (for example `1?`) and is not added to the totals.
+- Roubles, dollars and euros are left out.
+- Hideout levels at or below the level you set, and quests you ticked, are not counted.
+
+## Development
+
+```
+npm test                                         # logic tests, no Electron needed
+TKO_DATA_FILE=test/fixture.json npm start        # run with sample data instead of the API
+```
