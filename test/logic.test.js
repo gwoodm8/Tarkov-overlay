@@ -187,3 +187,63 @@ console.log('All scan matching tests passed');
   assert.deepStrictEqual(have, { a: 2, b: 2, top: 1 });
   console.log('Upgrade order readability tests passed');
 }
+
+// ---------- category objectives collapse into one row ----------
+{
+  const L3 = require('../src/logic.js');
+  const tag = (side, n) => Array.from({ length: n }, (_, i) => ({ id: `${side}${i}`, name: `Dogtag ${side}`, shortName: side }));
+  const bear = tag('BEAR', 15);
+  const usec = tag('USEC', 15);
+  const cards = ['Red', 'Blue', 'Green', 'Black', 'Violet'].map((c) => ({ id: 'kc' + c, name: `TerraGroup Labs keycard (${c})`, shortName: c }));
+  const Q = (id, name, objectives) => ({ id, name, trader: { name: 'Prapor' }, factionName: 'Any', taskRequirements: [], objectives });
+  const give = (items, count, fir = false) => ({ type: 'giveItem', optional: false, count, foundInRaid: fir, items });
+  const data = {
+    hideoutStations: [{ id: 'h', name: 'Workbench', levels: [{ level: 1, itemRequirements: [{ count: 2, item: { id: 'bolts', name: 'Bolts', shortName: 'Bolts' } }] }] }],
+    tasks: [
+      Q('q1', 'Bear hunt', [give(bear, 40, true)]),
+      Q('q2', 'More bears', [give(bear, 10)]),
+      Q('q3', 'Any tags', [give([...bear, ...usec], 20)]),
+      Q('q4', 'Keycards', [give(cards, 1)]),
+      Q('q5', 'Two drives', [give([{ id: 'fd1', name: 'Secure Flash drive', shortName: 'Flash' }, { id: 'fd2', name: 'Secure Flash drive v2', shortName: 'Flash2' }], 1)]),
+      Q('q6', 'Bolts', [give([{ id: 'bolts', name: 'Bolts', shortName: 'Bolts' }], 3)]),
+    ],
+  };
+  const needs = L3.buildNeeds(data, {});
+  const byName = (n) => needs.filter((r) => r.item.name === n);
+
+  // 15 BEAR variants across two quests: one row, quantities added up.
+  assert.strictEqual(needs.filter((r) => /Dogtag BEAR/.test(r.item.name)).length, 0, 'no per-variant BEAR rows');
+  assert.strictEqual(byName('Any BEAR Dogtag').length, 1);
+  const bearRow = byName('Any BEAR Dogtag')[0];
+  assert.ok(bearRow.group);
+  assert.strictEqual(bearRow.altTotal, 50, '40 + 10');
+  assert.strictEqual(bearRow.members.length, 15);
+  assert.strictEqual(bearRow.entries.length, 2);
+  assert.ok(bearRow.entries[0].fir, 'Found in Raid is kept on the entry');
+  // BEAR or USEC: its own row.
+  assert.strictEqual(byName('Any Dogtag')[0].altTotal, 20);
+  assert.strictEqual(byName('Any Dogtag')[0].members.length, 30);
+  // Other categories.
+  assert.strictEqual(byName('Any TerraGroup Labs keycard')[0].altTotal, 1);
+  // Small "either of these" choices keep their own N? rows.
+  assert.strictEqual(byName('Secure Flash drive').length, 1);
+  assert.strictEqual(byName('Secure Flash drive')[0].altTotal, 1);
+  assert.ok(!byName('Secure Flash drive')[0].group);
+  // Specific items are untouched: 3 for the quest + 2 for the hideout.
+  assert.strictEqual(byName('Bolts')[0].total, 5);
+  assert.strictEqual(needs.length, 6);
+
+  // Search finds a category by its name or by any item in it.
+  assert.deepStrictEqual(L3.searchNeeds(needs, 'dogtag').map((r) => r.item.name).sort(), ['Any BEAR Dogtag', 'Any Dogtag']);
+  assert.strictEqual(L3.searchNeeds(needs, 'labs keycard violet')[0].item.name, 'Any TerraGroup Labs keycard');
+  assert.strictEqual(L3.searchNeeds(needs, 'Any BEAR Dogtag')[0].item.name, 'Any BEAR Dogtag', 'keep-list click-through search');
+
+  // Naming.
+  const nm = (...names) => L3.categoryName(names.map((name) => ({ name })));
+  assert.strictEqual(nm('Dogtag USEC'), 'Any USEC Dogtag');
+  assert.strictEqual(nm('Keycard with a blue marking', 'Object #11SR keycard', 'Object #21WS keycard', 'Primary clinic keycard'), 'Any Keycard');
+  assert.strictEqual(nm('Salewa', 'Grizzly', 'AI-2', 'IFAK'), 'Any of 4 items');
+  assert.ok(!L3.isCategoryObjective([{ name: 'A' }, { name: 'B' }]), 'two different items stay separate');
+  assert.ok(L3.isCategoryObjective([{ name: 'Dogtag BEAR' }, { name: 'Dogtag BEAR' }]), 'same-named variants are grouped');
+  console.log('Category grouping tests passed');
+}

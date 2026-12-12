@@ -52,13 +52,21 @@ function icon(item, cls) {
 }
 
 // ---------- item card ----------
+// The items a category row accepts, folded away so the card stays short.
+function memberList(rec) {
+  const names = Array.from(new Set(rec.members.map((m) => m.name))).sort((a, b) => a.localeCompare(b));
+  return el('details', { class: 'members' },
+    el('summary', { text: `Which items count (${rec.members.length})` }),
+    el('p', { class: 'small', text: names.join(', ') + (names.length < rec.members.length ? ' (in several variants)' : '') }));
+}
+
 function itemCard(rec) {
   const entries = rec.entries.map((e) =>
     el('li', null,
       el('span', { class: 'tag ' + e.kind, text: e.kind === 'quest' ? 'QUEST' : 'HIDEOUT' }),
       el('span', { class: 'what' },
         e.label + ' ',
-        el('em', { text: e.sub + (e.optional ? ' · optional' : '') + (e.alternatives ? ` · any of ${e.alternatives} items` : '') })),
+        el('em', { text: e.sub + (e.optional ? ' · optional' : '') + (e.alternatives && !rec.group ? ` · any of ${e.alternatives} items` : '') })),
       e.fir ? el('span', { class: 'tag fir', text: 'FIR' }) : null,
       el('span', { class: 'n', text: '×' + e.count })));
 
@@ -67,12 +75,13 @@ function itemCard(rec) {
       icon(rec.item),
       el('div', { class: 'item-name' },
         el('b', { text: rec.item.name }),
-        el('span', { text: rec.item.shortName })),
+        el('span', { text: rec.group ? `Any one of ${rec.members.length} items counts` : rec.item.shortName })),
       el('div', { class: 'item-count' },
         'KEEP ' + countText(rec),
         rec.firTotal ? el('small', { text: `${rec.firTotal} found in raid` }) : null,
-        rec.altTotal ? el('small', { text: `+${rec.altTotal} if picked over alternatives` }) : null)),
-    el('ul', { class: 'entries' }, entries));
+        rec.altTotal && !rec.group ? el('small', { text: `+${rec.altTotal} if picked over alternatives` }) : null)),
+    el('ul', { class: 'entries' }, entries),
+    rec.group ? memberList(rec) : null);
 }
 
 // ---------- search tab ----------
@@ -108,7 +117,7 @@ function renderKeep() {
   for (const rec of list) {
     const row = el('div', { class: 'row-item', title: 'Show details' },
       icon(rec.item),
-      el('span', { class: 'nm', text: rec.item.name }),
+      el('span', { class: 'nm' }, rec.item.name, rec.group ? el('span', { class: 'grp', text: ` · ${rec.members.length} items` }) : null),
       el('span', { class: 'ct' }, '×' + countText(rec), rec.firTotal ? el('span', { class: 'f', text: `${rec.firTotal} FIR` }) : null));
     row.addEventListener('click', () => {
       $('#search').value = rec.item.name;

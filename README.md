@@ -68,6 +68,7 @@ Needs: Borderless mode, the game in English, and the quest names visible. If a s
 
 - A quest that says *find X then hand over X* counts once, not twice.
 - When a hand-in accepts any one of several items, the count shows with a `?` (for example `1?`) and is not added to the totals.
+- When a hand-in accepts a whole category (many items, or variants sharing one name, such as dogtags or Labs keycards), it shows as one row named after the category, for example **Any BEAR Dogtag ×50?**, with quests asking for the same category added together. Open its card in Search to see which items count. Searching for any item in the category finds the row.
 - Roubles, dollars and euros are left out.
 - Hideout levels at or below the level you set, and quests you ticked, are not counted.
 

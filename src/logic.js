@@ -53,6 +53,51 @@
 
   // Returns an array of { item, total, firTotal, entries: [...] } sorted by name.
   // Each entry: { kind: 'quest'|'hideout', label, sub, count, fir, alternatives, optional, taskId?, stationId? }
+  // ---------- category requirements ("any BEAR dogtag", "any keycard") ----------
+
+  // An objective that accepts many different items, or several items that
+  // share one name (like the dogtag variants), is shown as one category row
+  // instead of a row per item. Small "either of these 2-3 items" choices keep
+  // their own rows.
+  const GROUP_MIN_ITEMS = 4;
+
+  function isCategoryObjective(items) {
+    if (!items || items.length < 2) return false;
+    const names = new Set(items.map((i) => i.name));
+    return items.length >= GROUP_MIN_ITEMS || names.size < items.length;
+  }
+
+  // Names a category from what its items have in common:
+  // "Dogtag BEAR" x15 -> "Any BEAR Dogtag"; "Dogtag BEAR" + "Dogtag USEC" -> "Any Dogtag";
+  // "TerraGroup Labs keycard (Red)", "(Blue)"... -> "Any TerraGroup Labs keycard".
+  function categoryName(items) {
+    const names = Array.from(new Set(items.map((i) => String(i.name || '').trim()).filter(Boolean)));
+    const tidy = (n) => n.replace(/[\s\-–(:,]+$/, '').trim();
+    const dogtag = (n) => n.replace(/^Dogtag\s+(\S+)$/i, (_, side) => `${side} Dogtag`);
+    if (!names.length) return `Any of ${items.length} items`;
+    if (names.length === 1) return 'Any ' + dogtag(tidy(names[0]));
+
+    const split = names.map((n) => n.split(/\s+/));
+    // Words all names start with.
+    const prefix = [];
+    for (let i = 0; i < split[0].length; i++) {
+      const w = split[0][i];
+      if (split.every((ws) => ws[i] && ws[i].toLowerCase() === w.toLowerCase())) prefix.push(w);
+      else break;
+    }
+    const pre = tidy(prefix.join(' '));
+    if (pre.length >= 3) return 'Any ' + dogtag(pre);
+
+    // Otherwise, words every name contains ("keycard").
+    const small = new Set(['a', 'an', 'the', 'of', 'with', 'and', 'for', 'to', '-', '(', ')']);
+    const clean = (w) => w.toLowerCase().replace(/[^a-z0-9#]/g, '');
+    const common = split[0].filter((w) => clean(w) && !small.has(clean(w)) &&
+      split.every((ws) => ws.some((x) => clean(x) === clean(w))));
+    if (common.length) return 'Any ' + common.join(' ').replace(/[()]/g, '');
+
+    return `Any of ${items.length} items`;
+  }
+
   function buildNeeds(data, rawProgress) {
     const progress = normalizeProgress(rawProgress);
     const byItem = new Map();
@@ -75,12 +120,51 @@
       }
     }
 
+    // One row for a whole category objective; quests asking for the same
+    // category add up in it.
+    function addGroup(items, entry) {
+      const usable = items.filter((i) => i && !CURRENCY_IDS.has(i.id));
+      if (!usable.length) return;
+      const name = categoryName(usable);
+      const key = 'group:' + name.toLowerCase();
+      let rec = byItem.get(key);
+      if (!rec) {
+        rec = {
+          item: { id: key, name, shortName: '', iconLink: (usable.find((i) => i.iconLink) || {}).iconLink || null },
+          group: true,
+          members: [],
+          total: 0, firTotal: 0, altTotal: 0, entries: [],
+        };
+        byItem.set(key, rec);
+      }
+      const known = new Set(rec.members.map((m) => m.id));
+      for (const i of usable) if (!known.has(i.id)) rec.members.push(i);
+      rec.item.shortName = `${rec.members.length} items`;
+      rec.entries.push(entry);
+      rec.altTotal += entry.count;
+    }
+
     if (progress.showQuests) {
       for (const task of (data && data.tasks) || []) {
         if (!taskIsRelevant(task, progress)) continue;
         for (const obj of itemNeedsFromTask(task)) {
           if (obj.optional && !progress.includeOptional) continue;
           const alternatives = obj.items.length > 1 ? obj.items.length : 0;
+          if (isCategoryObjective(obj.items)) {
+            addGroup(obj.items, {
+              kind: 'quest',
+              label: task.name,
+              sub: task.trader ? task.trader.name : '',
+              count: obj.count,
+              fir: !!obj.foundInRaid,
+              alternatives,
+              optional: !!obj.optional,
+              kappa: !!task.kappaRequired,
+              taskId: task.id,
+              wikiLink: task.wikiLink || null,
+            });
+            continue;
+          }
           for (const item of obj.items) {
             add(item, {
               kind: 'quest',
@@ -140,7 +224,8 @@
     for (const rec of needs) {
       const name = normalize(rec.item.name);
       const short = normalize(rec.item.shortName);
-      const hay = name + ' ' + short;
+      const members = rec.group ? rec.members.map((m) => normalize(m.name) + ' ' + normalize(m.shortName)).join(' ') : '';
+      const hay = name + ' ' + short + ' ' + members;
       if (!words.every((w) => hay.includes(w))) continue;
       const q = words.join(' ');
       let score = 3;
@@ -457,5 +542,5 @@
 
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { isCurrency, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { isCurrency, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });
