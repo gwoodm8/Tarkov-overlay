@@ -282,3 +282,49 @@ console.log('All scan matching tests passed');
   assert.strictEqual(L4.questWikiUrl({ name: 'Ambulances Again?' }), 'https://escapefromtarkov.fandom.com/wiki/Ambulances_Again%3F');
   console.log('Quest details tests passed');
 }
+
+// ---------- price check ----------
+{
+  const L5 = require('../src/logic.js');
+  // Fee formula: grows when listing above the base price, never negative or fractional.
+  const fee = L5.fleaFee(21000, 40000);
+  assert.strictEqual(fee, 2131);
+  assert.ok(L5.fleaFee(21000, 80000) > fee, 'higher price, higher fee');
+  assert.strictEqual(L5.fleaFee(0, 1000), null, 'no base price, no fee');
+  assert.ok(Number.isInteger(L5.fleaFee(1234, 5678)));
+
+  const item = { basePrice: 21000, lastLowPrice: 40000, avg24hPrice: 41000, traders: [{ name: 'Therapist', price: 13000 }, { name: 'Fence', price: 8000 }, { name: 'Jaeger', price: 0 }] };
+  let a = L5.sellAdvice(item, { enabled: true });
+  assert.strictEqual(a.flea.net, 40000 - 2131);
+  assert.deepStrictEqual(a.traders.map((t) => t.name), ['Therapist', 'Fence'], 'traders best first, zero prices dropped');
+  assert.deepStrictEqual(a.best, { where: 'Flea market', net: 40000 - 2131 });
+  a = L5.sellAdvice({ ...item, noFlea: true }, { enabled: true });
+  assert.ok(/flea/i.test(a.flea.reason));
+  assert.strictEqual(a.best.where, 'Therapist', 'banned on flea: best trader');
+  a = L5.sellAdvice(item, { enabled: false });
+  assert.strictEqual(a.best.where, 'Therapist', 'flea turned off: best trader');
+  a = L5.sellAdvice({ basePrice: 100, lastLowPrice: 0, traders: [] }, {});
+  assert.strictEqual(a.best, null);
+
+  const items = [
+    { id: 'salewa', name: 'Salewa first aid kit', shortName: 'Salewa' },
+    { id: 'ai2', name: 'AI-2 medkit', shortName: 'AI-2' },
+    { id: 'gpu', name: 'Graphics card', shortName: 'GPU' },
+    { id: 'tushonka', name: 'Can of beef stew (Small)', shortName: 'Tushonka' },
+    { id: 'tushonkaL', name: 'Can of beef stew (Large)', shortName: 'Tushonka' },
+  ];
+  const idx = L5.buildItemIndex(items);
+  let m = L5.matchItemsInText('Salewa flrst aid klt\nExamined\n400/400', idx, 3);
+  assert.strictEqual(m[0].item.id, 'salewa', 'OCR mistakes tolerated');
+  m = L5.matchItemsInText('Graphlcs card\n0.3kg', idx, 3);
+  assert.strictEqual(m[0].item.id, 'gpu');
+  m = L5.matchItemsInText('Can of beef stew (Large)', idx, 3);
+  assert.strictEqual(m[0].item.id, 'tushonkaL', 'closest variant first');
+  assert.deepStrictEqual(L5.matchItemsInText('nothing useful here 12345', idx, 3), []);
+
+  const needs = [{ item: { id: 'salewa' }, entries: [] }, { item: { id: 'group:x' }, group: true, members: [{ id: 'ai2' }], entries: [] }];
+  assert.strictEqual(L5.keepRowsForItem(needs, 'salewa').length, 1);
+  assert.strictEqual(L5.keepRowsForItem(needs, 'ai2')[0].group, true, 'category rows count');
+  assert.deepStrictEqual(L5.keepRowsForItem(needs, 'gpu'), []);
+  console.log('Price check tests passed');
+}

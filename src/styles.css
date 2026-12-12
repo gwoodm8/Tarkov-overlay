@@ -240,7 +240,7 @@ input[type=search]:focus, select:focus { outline: none; border-color: var(--acce
   display: flex;
   flex-direction: column;
   gap: 8px;
-  animation: drop 0.15s ease-out;
+ 
 }
 @keyframes drop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -318,3 +318,27 @@ input[type=search]:focus, select:focus { outline: none; border-color: var(--acce
 .req .what em { font-style: normal; font-size: 11px; }
 .wiki-link { color: var(--hideout); font-size: 12px; text-decoration: none; align-self: flex-start; }
 .wiki-link:hover { text-decoration: underline; }
+
+/* Price check card */
+#price-card { flex: none; }
+.price-card { background: var(--panel); border: 1px solid var(--accent); border-top: 3px solid var(--accent); border-radius: 4px; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.price-head { display: flex; align-items: center; gap: 8px; }
+.price-head .item-name { flex: 1; min-width: 0; }
+.price-head .item-name b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.price-head .item-name span { color: var(--muted); font-size: 12px; }
+.price-icon { width: 44px; height: 44px; object-fit: contain; background: #111; border-radius: 3px; flex: none; }
+.verdict-keep { border-left: 3px solid var(--keep); padding-left: 8px; font-size: 12px; }
+.verdict-keep b { color: var(--keep); letter-spacing: 0.1em; }
+.verdict-keep ul { margin: 2px 0 0; padding: 0; list-style: none; }
+.verdict-keep .n { font-weight: 700; }
+.verdict-sell { border-left: 3px solid var(--sell); padding-left: 8px; color: var(--sell); font-size: 12px; }
+.sell-box { display: flex; flex-direction: column; gap: 4px; }
+.sell-box .best { font-size: 13px; }
+.sell-box .best b { color: var(--keep); }
+.sell-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.sell-lines li { display: flex; gap: 8px; font-size: 12px; align-items: baseline; }
+.sell-lines .what { width: 84px; flex: none; }
+.sell-lines .muted { flex: 1; min-width: 0; font-size: 11px; }
+.sell-lines .n { font-weight: 700; }
+.sell-box p { margin: 0; }
+.others { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }

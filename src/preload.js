@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('overlay', {
   scan: () => ipcRenderer.invoke('scan'),
   onScanResult: (fn) => ipcRenderer.on('scan-result', (_e, r) => fn(r)),
   onScanState: (fn) => ipcRenderer.on('scan-state', (_e, s) => fn(s)),
+  onPriceResult: (fn) => ipcRenderer.on('price-result', (_e, r) => fn(r)),
+  onPriceCheckHovered: (fn) => ipcRenderer.on('price-check-hovered', () => fn()),
   hide: () => ipcRenderer.invoke('hide'),
   quit: () => ipcRenderer.invoke('quit'),
   onFocusSearch: (fn) => ipcRenderer.on('focus-search', () => fn()),

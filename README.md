@@ -9,6 +9,7 @@ It lists every item you still need for your unfinished quests and hideout upgrad
 - **Keep list**: every item you still need, with totals. Sort by count, filter to FIR only.
 - **Quests**: click a quest to open a drop-down with every item it takes from your stash (Found in Raid marked, category hand-ins as one "Any ..." row, still needed or handed in, and how many you need across everything) and a link to its page on the Escape from Tarkov wiki, which opens in your browser. Tick quests you have finished. **Shift-click** a quest to tick every quest before it in its chain too, so you can catch up fast.
 - **Screen scan**: open the in-game Tasks screen and press `Ctrl+Shift+S`. The overlay reads your active quests off the screen and ticks every quest that had to be finished before them (see below).
+- **Price check**: hover an item in game until its name pops up next to the mouse and press `Ctrl+Shift+P`. The overlay tells you whether to keep it (and for what), its flea market price and fee, what each trader pays, and the best place to sell. Works on rows in the overlay too: point at one and press the same hotkey.
 - **Hideout**: a bunker-style grid of every module with its level. Tap a module to open a drop-down of everything the next upgrade needs (items, other modules, trader and skill levels, build time). Press the green **Upgrade** button once you've built it in game. If other modules have to be built first, the button says so (for example "Build (+3 modules)") and shows the whole chain in build order, raising each module only to the lowest level needed, with the total items, money and build time, before you confirm. One **Undo** reverses the whole batch. The overlay can't see your stash, so it lists what's needed rather than what's missing.
 - **Settings**: PvP or PvE data, BEAR or USEC (hides the other faction's quests), Kappa-only mode, optional objectives, window opacity.
 
@@ -18,7 +19,7 @@ Quest and hideout data comes from the community [tarkov.dev](https://tarkov.dev)
 
 The app never reads the game's memory, files or network traffic. It is a separate window that shows public data, like a wiki page on a second monitor. It has no way to know what is in your stash: you look the item up yourself.
 
-The only time it looks at the game is the screen scan, and only when you press the hotkey. It takes an ordinary screenshot of your monitor, the way OBS or Discord screen share does, and reads the text on your own PC. Screen-reading tools like this have been used by players for years, but Battlestate has not officially approved any of them, so no third-party tool can promise zero risk.
+The only times it looks at the game are the screen scan and the price check, and only when you press their hotkey. It takes an ordinary screenshot of your monitor, the way OBS or Discord screen share does, and reads the text on your own PC. Screen-reading tools like this have been used by players for years, but Battlestate has not officially approved any of them, so no third-party tool can promise zero risk.
 
 ## Setup (Windows)
 
@@ -48,6 +49,7 @@ The first `npm start` downloads Electron itself ("Downloading Electron binary...
 | `Ctrl+Shift+F` | Show the overlay and jump to the search box |
 | `Ctrl+Shift+L` | Click-through on/off (clicks go to the game while it stays visible) |
 | `Ctrl+Shift+S` | Scan the in-game Tasks screen |
+| `Ctrl+Shift+P` | Price check the item under the mouse (in game or in the overlay) |
 | `Esc` (in search) | Clear the search, then hide |
 
 Drag the title bar to move it; drag the edges to resize. Position, size and opacity are remembered.
@@ -63,6 +65,16 @@ Drag the title bar to move it; drag the edges to resize. Position, size and opac
 What it can and can't know: the Tasks screen shows only active quests. Every quest that had to be finished to unlock an active one gets ticked automatically. Finished quests that nothing active depends on, such as the last quest in a chain, aren't on screen, so tick those by hand.
 
 Needs: Borderless mode, the game in English, and the quest names visible. If a scan finds nothing, start the app with `TKO_SCAN_DEBUG=1` and it saves the screenshot it read (`last-scan-raw.png` and `last-scan-ocr.png`) in its settings folder (`%APPDATA%\tarkov-keep-overlay`).
+
+## Price check
+
+1. In game, hover an item (in your stash, a container, a trader screen) until the small tooltip with its name appears.
+2. Press `Ctrl+Shift+P`. The overlay screenshots a small box around your mouse only, reads the item name on your PC, and shows the answer at the top of its Search tab. It takes a second or two (a bit longer the first time).
+3. If it picked the wrong item, the other likely matches are listed under **Not this item?**.
+
+What it shows: **KEEP** with the quests and hideout levels that need the item, or **safe to sell**; the lowest flea market price, the 24-hour average, the listing fee and what you'd get after it; every trader's buy price; and the best place to sell. Prices come from tarkov.dev and can be up to an hour old. It doesn't know how many you own or the item's durability, so worn armour and weapons sell for less than shown.
+
+Needs the same as the screen scan: Borderless mode and the game in English. If it can't read a name, start the app with `TKO_SCAN_DEBUG=1` and it saves what it read as `last-price-raw.png` and `last-price-ocr.png` in `%APPDATA%\tarkov-keep-overlay`.
 
 ## How counts work
 

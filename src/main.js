@@ -2,7 +2,7 @@
 // This app never reads game memory, files or packets. It only shows public
 // data from api.tarkov.dev, so there is nothing for anti-cheat to detect.
 const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } = require('electron');
-const { scanScreen, shutdownOcr } = require('./scan');
+const { scanScreen, scanAroundCursor, tooltipBoundsDip, shutdownOcr } = require('./scan');
 const { fetchFromJson } = require('./jsondata');
 const path = require('path');
 const fs = require('fs');
@@ -10,7 +10,7 @@ const fs = require('fs');
 const API_URL = process.env.TKO_API_URL || 'https://api.tarkov.dev/graphql'; // override for testing
 const CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000; // refresh game data every 6 hours
 const PARTIAL_CACHE_MAX_AGE_MS = 30 * 60 * 1000; // sooner when only part of it loaded
-const CACHE_VERSION = 3; // bump when the queries change so old caches are refetched
+const CACHE_VERSION = 4; // bump when the queries change so old caches are refetched
 
 // The data is fetched as two separate requests, each with a detailed version
 // and slimmer fallbacks. tarkov.dev answers any request its main server can't
@@ -52,6 +52,37 @@ const TASK_QUERIES = [
   }`,
 ];
 
+// Prices for every item, for the price check (optional: the rest of the app
+// works without them).
+const PRICE_QUERY = `query Prices($gm: GameMode) {
+  items(lang: en, gameMode: $gm) {
+    id name shortName iconLink basePrice lastLowPrice avg24hPrice types
+    sellFor { priceRUB vendor { name normalizedName } }
+  }
+  fleaMarket(gameMode: $gm) { enabled minPlayerLevel sellOfferFeeRate sellRequirementFeeRate }
+}`;
+
+async function fetchPricesFromApi(gameMode) {
+  const { data } = await postQuery(PRICE_QUERY, gameMode);
+  const raw = Array.isArray(data.items) ? data.items.filter(Boolean) : [];
+  if (raw.length < 100) throw new Error('no item prices');
+  const items = raw.map((it) => ({
+    id: it.id,
+    name: it.name,
+    shortName: it.shortName || '',
+    iconLink: it.iconLink || null,
+    basePrice: it.basePrice || 0,
+    lastLowPrice: it.lastLowPrice || 0,
+    avg24hPrice: it.avg24hPrice || 0,
+    noFlea: (it.types || []).includes('noFlea'),
+    traders: (it.sellFor || [])
+      .filter((o) => o && o.vendor && o.vendor.normalizedName !== 'flea-market' && o.priceRUB > 0)
+      .map((o) => ({ name: o.vendor.name, price: o.priceRUB })),
+  }));
+  const f = data.fleaMarket || {};
+  return { items, flea: { enabled: f.enabled !== false, minPlayerLevel: f.minPlayerLevel || 15, sellOfferFeeRate: f.sellOfferFeeRate || 0.03, sellRequirementFeeRate: f.sellRequirementFeeRate || 0.03 } };
+}
+
 const HIDEOUT_QUERIES = [
   `query Hideout($gm: GameMode) {
     hideoutStations(lang: en, gameMode: $gm) {
@@ -84,6 +115,7 @@ const HOTKEYS = {
   search: 'CommandOrControl+Shift+F',
   clickThrough: 'CommandOrControl+Shift+L',
   scan: 'CommandOrControl+Shift+S',
+  price: 'CommandOrControl+Shift+P',
 };
 
 let win = null;
@@ -196,17 +228,30 @@ async function fetchList(field, queries, gameMode) {
 // First the data files the tarkov.dev website uses, then the GraphQL API.
 async function fetchGameData(gameMode) {
   let jsonError;
+  let result;
   try {
     const data = await fetchFromJson(gameMode, saveApiDebug);
-    return { data, warning: data.hideoutStations.length ? null : "Note: hideout data didn't load, only quests are counted" };
+    result = { data, warning: data.hideoutStations.length ? null : "Note: hideout data didn't load, only quests are counted" };
   } catch (err) {
     jsonError = err;
   }
-  try {
-    return await fetchFromApi(gameMode);
-  } catch (err) {
-    throw new Error(`${jsonError.message}; and ${err.message}`);
+  if (!result) {
+    try {
+      result = await fetchFromApi(gameMode);
+    } catch (err) {
+      throw new Error(`${jsonError.message}; and ${err.message}`);
+    }
   }
+  // Prices are optional extras for the price check.
+  if (!result.data.items) {
+    try {
+      Object.assign(result.data, await fetchPricesFromApi(gameMode));
+    } catch (err) {
+      const note = `prices didn't load (${err.message}), so the price check can't show them`;
+      result.warning = result.warning ? `${result.warning}; ${note}` : `Note: ${note}`;
+    }
+  }
+  return result;
 }
 
 async function fetchFromApi(gameMode) {
@@ -324,6 +369,45 @@ function registerHotkeys() {
   });
   globalShortcut.register(HOTKEYS.clickThrough, () => setClickThrough(!clickThrough));
   globalShortcut.register(HOTKEYS.scan, () => runScan());
+  globalShortcut.register(HOTKEYS.price, () => runPriceCheck());
+}
+
+function overlaps(a, b) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+// Price check: if the mouse is over the overlay, the overlay checks the row
+// it points at. Otherwise the item tooltip next to the mouse in game is read.
+// The overlay is then shown without taking focus, so the game keeps it.
+let priceChecking = false;
+async function runPriceCheck() {
+  if (priceChecking || !win) return;
+  const point = screen.getCursorScreenPoint();
+  const bounds = win.getBounds();
+  const visible = win.isVisible();
+  if (visible && overlaps(bounds, { x: point.x, y: point.y, width: 1, height: 1 })) {
+    win.webContents.send('price-check-hovered');
+    return;
+  }
+  priceChecking = true;
+  const covering = visible && overlaps(bounds, tooltipBoundsDip(point));
+  try {
+    win.webContents.send('scan-state', { busy: true, what: 'price' });
+    if (covering) {
+      win.setOpacity(0); // hide without losing the window's place or focus state
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    const display = screen.getDisplayNearestPoint(point);
+    const result = await scanAroundCursor(display, point, { saveDebugTo: process.env.TKO_SCAN_DEBUG ? dataDir() : null });
+    win.webContents.send('price-result', result);
+  } catch (err) {
+    win.webContents.send('price-result', { error: err.message });
+  } finally {
+    if (covering) win.setOpacity(readJson('window.json', {}).opacity || 0.95);
+    if (!win.isVisible()) win.showInactive();
+    win.webContents.send('scan-state', { busy: false, what: 'price' });
+    priceChecking = false;
+  }
 }
 
 // Screen scan: hide the overlay, take a screenshot of the monitor the mouse is

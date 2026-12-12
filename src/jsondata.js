@@ -151,7 +151,40 @@ async function fetchFromJson(gameMode, onDebug) {
   const itemObjectives = tasks.flatMap((t) => t.objectives).filter((o) => o.items && o.items.length);
   const namedItems = itemObjectives.filter((o) => !looksLikeKey(o.items[0].name)).length;
   if (!itemObjectives.length || namedItems < itemObjectives.length / 2) throw new Error('json.tarkov.dev item names could not be read');
-  return { tasks, hideoutStations };
+  return { tasks, hideoutStations, ...priceData(itemsData, traders) };
+}
+
+// Prices for every item, for the price check. Kept small: only what the
+// price check uses. Any problem here leaves prices out rather than failing.
+function priceData(itemsData, traders) {
+  try {
+    const raw = (itemsData && itemsData.items) || {};
+    const items = values(raw)
+      .filter((it) => it && it.id && typeof it.name === 'string' && !/^[0-9a-f]{24}\b/.test(it.name))
+      .map((it) => ({
+        id: it.id,
+        name: it.name,
+        shortName: typeof it.shortName === 'string' ? it.shortName : '',
+        iconLink: it.iconLink || `https://assets.tarkov.dev/${it.id}-icon.webp`,
+        basePrice: it.basePrice || 0,
+        lastLowPrice: it.lastLowPrice || 0,
+        avg24hPrice: it.avg24hPrice || 0,
+        noFlea: Array.isArray(it.types) && it.types.includes('noFlea'),
+        traders: (it.sellToTrader || [])
+          .map((o) => ({ name: (traders[idOf(o.trader)] && traders[idOf(o.trader)].name) || '', price: o.priceRUB || o.price || 0 }))
+          .filter((t) => t.name && t.price > 0),
+      }));
+    const f = (itemsData && itemsData.fleaMarket) || {};
+    const flea = {
+      enabled: f.enabled !== false,
+      minPlayerLevel: f.minPlayerLevel || 15,
+      sellOfferFeeRate: f.sellOfferFeeRate || 0.03,
+      sellRequirementFeeRate: f.sellRequirementFeeRate || 0.03,
+    };
+    return items.length > 100 ? { items, flea } : {};
+  } catch {
+    return {};
+  }
 }
 
 module.exports = { fetchFromJson };

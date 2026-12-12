@@ -576,7 +576,126 @@
     return title ? WIKI_BASE + encodeURIComponent(title).replace(/%2F/g, '/').replace(/%3A/g, ':') : null;
   }
 
+  // ---------- price check ----------
+
+  // Flea market listing fee, using the game's published formula. Rates come
+  // from the game data (both about 0.03). Hideout bonuses (Intelligence
+  // Center) that lower the fee are not included, so this is an upper estimate.
+  function fleaFee(basePrice, price, rates, count) {
+    const V0 = Number(basePrice);
+    const VR = Number(price);
+    if (!(V0 > 0) || !(VR > 0)) return null;
+    const Ti = (rates && rates.sellOfferFeeRate) || 0.03;
+    const Tr = (rates && rates.sellRequirementFeeRate) || 0.03;
+    const Q = count || 1;
+    let PO = Math.log10(V0 / VR);
+    if (VR < V0) PO = Math.pow(PO, 1.08);
+    let PR = Math.log10(VR / V0);
+    if (VR >= V0) PR = Math.pow(PR, 1.08);
+    return Math.ceil(V0 * Ti * Math.pow(4, PO) * Q + VR * Tr * Math.pow(4, PR) * Q);
+  }
+
+  // Where to sell one item. `item` is a price entry: { basePrice, lastLowPrice,
+  // avg24hPrice, noFlea, traders: [{ name, price }] } (prices in roubles).
+  // Returns { flea: { price, avg, fee, net, reason } | null, traders: [...] best first,
+  //           best: { where, net } | null }
+  function sellAdvice(item, flea) {
+    const traders = ((item && item.traders) || [])
+      .filter((t) => t && t.price > 0)
+      .sort((a, b) => b.price - a.price);
+    let fleaInfo = null;
+    if (item) {
+      if (flea && flea.enabled === false) fleaInfo = { reason: 'The flea market is turned off in this game mode.' };
+      else if (item.noFlea) fleaInfo = { reason: "Can't be sold on the flea market." };
+      else if (item.lastLowPrice > 0) {
+        // List just under the current lowest offer, which is what usually sells.
+        const price = item.lastLowPrice;
+        const fee = fleaFee(item.basePrice, price, flea);
+        fleaInfo = { price, avg: item.avg24hPrice || null, fee, net: fee == null ? price : price - fee };
+      } else fleaInfo = { reason: 'No recent flea market price.' };
+    }
+    const options = [];
+    if (fleaInfo && fleaInfo.net > 0) options.push({ where: 'Flea market', net: fleaInfo.net });
+    if (traders.length) options.push({ where: traders[0].name, net: traders[0].price });
+    options.sort((a, b) => b.net - a.net);
+    return { flea: fleaInfo, traders, best: options[0] || null };
+  }
+
+  // Index of item names for matching OCR text quickly: each word (and the
+  // first four letters of each word, which survive OCR mistakes at the end)
+  // points at the items whose name contains it.
+  function buildItemIndex(items) {
+    const entries = [];
+    const byKey = new Map();
+    const addKey = (k, i) => {
+      if (!byKey.has(k)) byKey.set(k, new Set());
+      byKey.get(k).add(i);
+    };
+    for (const item of items || []) {
+      if (!item || !item.name) continue;
+      const norm = ocrNormalize(item.name);
+      if (!norm) continue;
+      const i = entries.push({ item, norm, words: norm.split(' ').length }) - 1;
+      for (const w of norm.split(' ')) {
+        if (w.length >= 3) addKey(w, i);
+        if (w.length >= 5) addKey(w.slice(0, 4) + '*', i);
+      }
+    }
+    return { entries, byKey };
+  }
+
+  // Best similarity between `norm` (a name) and any run of words in `words`.
+  function bestWindowScore(words, norm, nameWords) {
+    let best = 0;
+    for (let k = Math.max(1, nameWords - 1); k <= nameWords + 1; k++) {
+      for (let i = 0; i + k <= words.length; i++) {
+        const chunk = words.slice(i, i + k).join(' ');
+        if (Math.abs(chunk.length - norm.length) > norm.length * 0.3 + 1) continue;
+        const sim = similarity(chunk, norm);
+        if (sim > best) best = sim;
+        if (best === 1) return 1;
+      }
+    }
+    return best;
+  }
+
+  // Finds item names in OCR text (the tooltip around the mouse).
+  // Returns up to `limit` matches [{ item, score, line }], best first: higher
+  // score, then longer names, which are more specific ("Salewa first aid kit"
+  // before "Salewa").
+  function matchItemsInText(text, index, limit) {
+    const found = new Map();
+    const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      const words = ocrNormalize(line).split(' ').filter(Boolean);
+      if (!words.length) continue;
+      const candidates = new Set();
+      for (const w of words) {
+        for (const i of index.byKey.get(w) || []) candidates.add(i);
+        if (w.length >= 5) for (const i of index.byKey.get(w.slice(0, 4) + '*') || []) candidates.add(i);
+      }
+      for (const i of candidates) {
+        const e = index.entries[i];
+        const threshold = e.norm.length <= 5 ? 1 : e.norm.length <= 10 ? 0.86 : 0.8;
+        const score = bestWindowScore(words, e.norm, e.words);
+        if (score < threshold) continue;
+        const prev = found.get(e.item.id);
+        if (!prev || score > prev.score) found.set(e.item.id, { item: e.item, score, line, len: e.norm.length });
+      }
+    }
+    return Array.from(found.values())
+      .sort((a, b) => b.score - a.score || b.len - a.len || a.item.name.localeCompare(b.item.name))
+      .slice(0, limit || 5)
+      .map(({ item, score, line }) => ({ item, score, line }));
+  }
+
+  // Keep-list rows that mention an item: its own row plus any category rows
+  // ("Any BEAR Dogtag") it belongs to.
+  function keepRowsForItem(needs, itemId) {
+    return (needs || []).filter((r) => r.item.id === itemId || (r.group && r.members.some((m) => m.id === itemId)));
+  }
+
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { isCurrency, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });

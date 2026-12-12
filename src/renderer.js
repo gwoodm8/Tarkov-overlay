@@ -70,7 +70,7 @@ function itemCard(rec) {
       e.fir ? el('span', { class: 'tag fir', text: 'FIR' }) : null,
       el('span', { class: 'n', text: '×' + e.count })));
 
-  return el('div', { class: 'item' },
+  return el('div', { class: 'item', 'data-item-id': rec.item.id },
     el('div', { class: 'item-head' },
       icon(rec.item),
       el('div', { class: 'item-name' },
@@ -115,7 +115,7 @@ function renderKeep() {
   $('#keep-summary').textContent = `${list.length} items · ${list.reduce((s, r) => s + r.total, 0)} pieces in total`;
 
   for (const rec of list) {
-    const row = el('div', { class: 'row-item', title: 'Show details' },
+    const row = el('div', { class: 'row-item', title: 'Show details', 'data-item-id': rec.item.id },
       icon(rec.item),
       el('span', { class: 'nm' }, rec.item.name, rec.group ? el('span', { class: 'grp', text: ` · ${rec.members.length} items` }) : null),
       el('span', { class: 'ct' }, '×' + countText(rec), rec.firTotal ? el('span', { class: 'f', text: `${rec.firTotal} FIR` }) : null));
@@ -126,6 +126,151 @@ function renderKeep() {
     });
     box.append(row);
   }
+}
+
+// ---------- price check ----------
+// Ctrl+Shift+P over an item: in game, the tooltip next to the mouse is read;
+// over the overlay, the row the mouse points at is used. The answer appears at
+// the top of the Search tab.
+let itemIndex = null;
+let itemIndexFor = null;
+let hoveredItemId = null;
+
+document.addEventListener('mouseover', (e) => {
+  const t = e.target && e.target.closest && e.target.closest('[data-item-id]');
+  hoveredItemId = t ? t.getAttribute('data-item-id') : null;
+});
+
+function priceEntries() {
+  return (gameData && gameData.items) || [];
+}
+
+function priceFor(id) {
+  return priceEntries().find((i) => i.id === id) || null;
+}
+
+// Every item the app knows: all items when prices loaded, otherwise the
+// items your quests and hideout need, so keep advice still works.
+function getItemIndex() {
+  if (itemIndexFor !== gameData) {
+    const list = priceEntries().length ? priceEntries() : needs.filter((r) => !r.group).map((r) => r.item);
+    itemIndex = KeepLogic.buildItemIndex(list);
+    itemIndexFor = gameData;
+  }
+  return itemIndex;
+}
+
+const rub = (n) => Math.round(n).toLocaleString() + ' ₽';
+
+function showPriceCard(content) {
+  const card = $('#price-card');
+  card.replaceChildren(content);
+  card.classList.remove('hidden');
+  switchTab('search');
+}
+
+function closePriceCard() {
+  $('#price-card').classList.add('hidden');
+  $('#price-card').replaceChildren();
+}
+
+function priceMessage(title, text) {
+  return el('div', { class: 'price-card' },
+    el('div', { class: 'price-head' }, el('b', { text: title }), el('button', { class: 'icon', text: '×', title: 'Close', onclick: closePriceCard })),
+    el('p', { class: 'muted small', text }));
+}
+
+// The answer for one item: keep or sell, and where.
+function priceCard(item, others) {
+  const p = priceFor(item.id);
+  const rows = KeepLogic.keepRowsForItem(needs, item.id);
+  const card = el('div', { class: 'price-card' });
+  card.append(el('div', { class: 'price-head' },
+    icon(item, 'price-icon'),
+    el('div', { class: 'item-name' }, el('b', { text: item.name }), el('span', { text: item.shortName || '' })),
+    el('button', { class: 'icon', text: '×', title: 'Close', onclick: closePriceCard })));
+
+  // Keep?
+  if (rows.length) {
+    card.append(el('div', { class: 'verdict-keep' },
+      el('b', { text: 'KEEP' }),
+      el('ul', null, rows.map((r) => el('li', null,
+        r.group ? `Counts toward ${r.item.name} ` : '',
+        el('span', { class: 'n', text: '×' + countText(r) }),
+        el('span', { class: 'muted', text: ' for ' + r.entries.map((e) => e.kind === 'hideout' ? `${e.label} ${e.sub.toLowerCase()}` : e.label).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join(', ') + (r.entries.length > 3 ? '…' : '') }))))));
+  } else {
+    card.append(el('div', { class: 'verdict-sell', text: 'Not needed for your remaining quests or hideout: safe to sell.' }));
+  }
+
+  // Sell where?
+  if (!priceEntries().length) {
+    card.append(el('p', { class: 'muted small', text: "Prices didn't load this time, so there's no sell advice. Settings → Refresh game data to try again." }));
+  } else if (!p) {
+    card.append(el('p', { class: 'muted small', text: 'No price data for this item.' }));
+  } else {
+    const flea = gameData.flea || {};
+    const a = KeepLogic.sellAdvice(p, flea);
+    const box = el('div', { class: 'sell-box' });
+    if (a.best) {
+      box.append(el('div', { class: 'best' },
+        el('span', { text: rows.length ? 'Extras sell best at ' : 'Sell at ' }),
+        el('b', { text: a.best.where }),
+        el('span', { text: ': ' + rub(a.best.net) + (a.best.where === 'Flea market' ? ' after fee' : '') })));
+    } else {
+      box.append(el('div', { class: 'best', text: 'No trader buys this and it has no flea price.' }));
+    }
+    const lines = el('ul', { class: 'sell-lines' });
+    if (a.flea && a.flea.price) {
+      lines.append(el('li', null,
+        el('span', { class: 'what', text: 'Flea market' }),
+        el('span', { class: 'muted', text: `lowest ${rub(a.flea.price)}` + (a.flea.avg ? ` · 24h avg ${rub(a.flea.avg)}` : '') + (a.flea.fee != null ? ` · fee ~${rub(a.flea.fee)}` : '') }),
+        el('span', { class: 'n', text: rub(a.flea.net) })));
+    } else if (a.flea && a.flea.reason) {
+      lines.append(el('li', null, el('span', { class: 'what', text: 'Flea market' }), el('span', { class: 'muted', text: a.flea.reason })));
+    }
+    for (const t of a.traders.slice(0, 4)) {
+      lines.append(el('li', null, el('span', { class: 'what', text: t.name }), el('span', { class: 'muted', text: '' }), el('span', { class: 'n', text: rub(t.price) })));
+    }
+    box.append(lines);
+    box.append(el('p', { class: 'muted small', text: `Prices from tarkov.dev, a few minutes to an hour old. The flea market needs level ${flea.minPlayerLevel || 15}, and worn items sell for less.` }));
+    card.append(box);
+  }
+
+  if (others && others.length) {
+    card.append(el('div', { class: 'others small' }, el('span', { class: 'muted', text: 'Not this item? ' }),
+      others.map((o) => el('button', { class: 'link-btn', text: o.item.name, onclick: () => showPriceCard(priceCard(o.item, others.filter((x) => x !== o).concat([{ item }]))) }))));
+  }
+  return card;
+}
+
+function bindPriceCheck() {
+  api.onPriceCheckHovered(() => {
+    if (!gameData) return;
+    const id = hoveredItemId;
+    const rec = id && needs.find((r) => r.item.id === id);
+    if (!rec) {
+      showPriceCard(priceMessage('Price check', 'Point at an item in the Keep list or Search results, or at an item in game, then press the price check hotkey.'));
+    } else if (rec.group) {
+      showPriceCard(priceMessage(rec.item.name, 'This row is a whole category, which has no single price. Price-check a specific item from it instead (for example by hovering it in game).'));
+    } else {
+      showPriceCard(priceCard(priceFor(rec.item.id) || rec.item));
+    }
+  });
+  api.onPriceResult((res) => {
+    if (res.error) {
+      setStatus('Price check failed: ' + res.error, true);
+      return;
+    }
+    setStatus('');
+    if (!gameData) return;
+    const matches = KeepLogic.matchItemsInText(res.text, getItemIndex(), 4);
+    if (!matches.length) {
+      showPriceCard(priceMessage("Couldn't read an item name",
+        "Hover the item in game until its name appears next to the mouse, then press the hotkey again. The game must be in English and in Borderless mode."));
+      return;
+    }
+    showPriceCard(priceCard(matches[0].item, matches.slice(1)));
+  });
 }
 
 // ---------- quests tab ----------
@@ -236,9 +381,9 @@ let scanSession = null; // { found: Map(taskId -> {task, line}), scans: number }
 function bindScan(hotkey) {
   $('#scan-hint').textContent = `or press ${hotkey} with the in-game Tasks screen open`;
   $('#btn-scan').addEventListener('click', () => api.scan());
-  api.onScanState(({ busy }) => {
+  api.onScanState(({ busy, what }) => {
     $('#btn-scan').disabled = busy;
-    if (busy) setStatus('Scanning the screen…');
+    if (busy) setStatus(what === 'price' ? 'Reading the item under the mouse…' : 'Scanning the screen…');
   });
   api.onScanResult(handleScanResult);
 }
@@ -708,8 +853,10 @@ async function init() {
     el('div', { text: `${fmt(keys.toggle)}: show / hide overlay` }),
     el('div', { text: `${fmt(keys.search)}: jump to item search` }),
     el('div', { text: `${fmt(keys.clickThrough)}: toggle click-through` }),
-    el('div', { text: `${fmt(keys.scan)}: scan the in-game Tasks screen` }));
+    el('div', { text: `${fmt(keys.scan)}: scan the in-game Tasks screen` }),
+    el('div', { text: `${fmt(keys.price)}: price check the item under the mouse (in game or in this window)` }));
   bindScan(fmt(keys.scan));
+  bindPriceCheck();
   bindChrome();
   bindSettings();
   await loadData(false);
