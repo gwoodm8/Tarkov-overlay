@@ -298,3 +298,23 @@ input[type=search]:focus, select:focus { outline: none; border-color: var(--acce
 .item details.members { margin-top: 6px; }
 .item details.members summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .item details.members p { margin: 4px 0 0; color: var(--muted); }
+
+/* Quest details drop-down */
+.quest { gap: 4px; }
+.quest-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
+  background: none; border: 0; padding: 2px 4px; color: var(--text); text-align: left; border-radius: 3px;
+}
+.quest-open:hover { background: #24251f; border: 0; }
+.quest.open .quest-open { color: var(--accent); }
+.quest-open .chev { width: 10px; color: var(--muted); flex: none; }
+.quest-open .qn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quest.done .quest-open .qn { color: var(--muted); text-decoration: line-through; }
+.quest-panel { margin: 2px 0 6px 22px; }
+.qstate { font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 3px; flex: none; }
+.qstate.needed { color: var(--fir); border: 1px solid var(--fir); }
+.qstate.given { color: var(--keep); border: 1px solid var(--keep); }
+.req.handed .what { color: var(--muted); }
+.req .what em { font-style: normal; font-size: 11px; }
+.wiki-link { color: var(--hideout); font-size: 12px; text-decoration: none; align-self: flex-start; }
+.wiki-link:hover { text-decoration: underline; }

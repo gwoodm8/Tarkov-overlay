@@ -129,6 +129,46 @@ function renderKeep() {
 }
 
 // ---------- quests tab ----------
+let openQuest = null;
+
+// The drop-down under a quest: what it takes from your stash and its wiki page.
+function questPanel(t, done) {
+  const rows = KeepLogic.questItemRows(t);
+  const keepById = new Map(needs.map((r) => [r.item.id, r]));
+  const panel = el('div', { class: 'bunker-panel quest-panel' });
+
+  panel.append(el('div', { class: 'panel-head' },
+    el('b', { text: rows.length ? 'Items to hand over' : 'No items to hand over' }),
+    el('span', { class: 'muted small', text: [t.trader && t.trader.name, t.minPlayerLevel ? `level ${t.minPlayerLevel}+` : ''].filter(Boolean).join(' · ') })));
+
+  if (rows.length) {
+    panel.append(el('ul', { class: 'reqs' }, rows.map((r) => {
+      const keep = keepById.get(r.key);
+      const total = keep ? keep.total + keep.altTotal : 0;
+      const status = done
+        ? el('span', { class: 'qstate given', text: 'handed in' })
+        : el('span', { class: 'qstate needed', text: 'still needed' });
+      return el('li', { class: 'req item-req' + (done ? ' handed' : ''), title: r.kind === 'category' ? r.items.map((i) => i.name).filter((n, i, a) => a.indexOf(n) === i).join(', ') : r.name },
+        icon(r.items[0], 'req-icon'),
+        el('span', { class: 'what' },
+          r.name,
+          r.kind === 'choice' ? el('em', { class: 'muted', text: ' (either one)' }) : null,
+          r.optional ? el('em', { class: 'muted', text: ' · optional' }) : null,
+          !done && total > r.count ? el('em', { class: 'muted', title: 'Across all your unfinished quests and hideout upgrades', text: ` · keep ${countText(keep)} in total` }) : null),
+        r.fir ? el('span', { class: 'tag fir', title: 'Found in Raid', text: 'FIR' }) : null,
+        el('span', { class: 'n', text: '×' + r.count }),
+        status);
+    })));
+  } else {
+    panel.append(el('p', { class: 'muted small', text: 'This quest doesn\'t take any items from your stash.' }));
+  }
+
+  const url = KeepLogic.questWikiUrl(t);
+  if (url) {
+    panel.append(el('a', { class: 'wiki-link', href: url, target: '_blank', rel: 'noopener noreferrer', title: url }, '📖 Open the wiki page for ' + t.name + ' ↗'));
+  }
+  return panel;
+}
 function renderQuests() {
   const box = $('#quest-list');
   box.replaceChildren();
@@ -156,11 +196,19 @@ function renderQuests() {
       const done = !!progress.completedTasks[t.id];
       const cb = el('input', { type: 'checkbox' });
       cb.checked = done;
-      const row = el('label', { class: 'quest' + (done ? ' done' : '') },
+      const isOpen = openQuest === t.id;
+      // The tick box ticks; the rest of the row opens the quest's details.
+      const row = el('div', { class: 'quest' + (done ? ' done' : '') + (isOpen ? ' open' : '') },
         cb,
-        el('span', { class: 'qn', text: t.name }),
-        t.kappaRequired ? el('span', { class: 'qk', title: 'Needed for Kappa', text: 'κ' }) : null,
-        progress.activeTasks[t.id] && !done ? el('span', { class: 'tag active', text: 'ACTIVE' }) : null);
+        el('button', {
+          class: 'quest-open',
+          title: isOpen ? 'Hide details' : 'Show items needed and wiki link',
+          onclick: () => { openQuest = isOpen ? null : t.id; renderQuests(); },
+        },
+          el('span', { class: 'chev', text: isOpen ? '▾' : '▸' }),
+          el('span', { class: 'qn', text: t.name }),
+          t.kappaRequired ? el('span', { class: 'qk', title: 'Needed for Kappa', text: 'κ' }) : null,
+          progress.activeTasks[t.id] && !done ? el('span', { class: 'tag active', text: 'ACTIVE' }) : null));
       cb.addEventListener('click', (ev) => {
         const ids = [t.id];
         if (cb.checked && ev.shiftKey) ids.push(...KeepLogic.prerequisites(gameData.tasks, t.id));
@@ -175,6 +223,7 @@ function renderQuests() {
         renderQuests();
       });
       box.append(row);
+      if (isOpen) box.append(questPanel(t, done));
     }
   }
   if (!box.children.length) box.append(el('p', { class: 'muted small', text: 'No quests match.' }));

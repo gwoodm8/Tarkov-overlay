@@ -247,3 +247,38 @@ console.log('All scan matching tests passed');
   assert.ok(L3.isCategoryObjective([{ name: 'Dogtag BEAR' }, { name: 'Dogtag BEAR' }]), 'same-named variants are grouped');
   console.log('Category grouping tests passed');
 }
+
+// ---------- quest details drop-down ----------
+{
+  const L4 = require('../src/logic.js');
+  const tags = Array.from({ length: 6 }, (_, i) => ({ id: 'bt' + i, name: 'Dogtag BEAR' }));
+  const task = {
+    id: 'q', name: 'Gunsmith - Part 1', wikiLink: 'https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_Part_1',
+    objectives: [
+      { type: 'findItem', count: 2, foundInRaid: true, items: [{ id: 'gas', name: 'Gas analyzer' }] }, // not a hand-in
+      { type: 'giveItem', count: 2, foundInRaid: true, optional: false, items: [{ id: 'gas', name: 'Gas analyzer' }] },
+      { type: 'giveItem', count: 1, foundInRaid: false, optional: true, items: [{ id: 'fd1', name: 'Flash drive' }, { id: 'fd2', name: 'Flash drive v2' }] },
+      { type: 'giveItem', count: 10, foundInRaid: true, items: tags },
+      { type: 'giveItem', count: 50000, items: [{ id: '5449016a4bdc2d6f028b456f', name: 'Roubles' }] }, // money left out
+      { type: 'plantItem', count: 1, items: [{ id: 'cam', name: 'WI-FI Camera' }] },
+      { type: 'shoot', description: 'Kill 5 Scavs' },
+    ],
+  };
+  const rows = L4.questItemRows(task);
+  assert.deepStrictEqual(rows.map((r) => [r.kind, r.name, r.count, r.fir, r.optional]), [
+    ['item', 'Gas analyzer', 2, true, false],
+    ['choice', 'Flash drive or Flash drive v2', 1, false, true],
+    ['category', 'Any BEAR Dogtag', 10, true, false],
+    ['item', 'WI-FI Camera', 1, false, false],
+  ]);
+  // Row keys match the keep list's rows, so totals can be looked up.
+  const needs = L4.buildNeeds({ tasks: [task], hideoutStations: [] }, { includeOptional: true });
+  for (const r of rows) assert.ok(needs.some((n) => n.item.id === r.key), 'keep-list row for ' + r.name);
+
+  assert.strictEqual(L4.questWikiUrl(task), 'https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_Part_1');
+  assert.strictEqual(L4.questWikiUrl({ name: 'Shooting Cans' }), 'https://escapefromtarkov.fandom.com/wiki/Shooting_Cans');
+  assert.strictEqual(L4.questWikiUrl({ name: "The Punisher - Part 1", wikiLink: null }), "https://escapefromtarkov.fandom.com/wiki/The_Punisher_-_Part_1");
+  assert.strictEqual(L4.questWikiUrl({ name: 'Bad Link', wikiLink: 'javascript:alert(1)' }), 'https://escapefromtarkov.fandom.com/wiki/Bad_Link', 'unsafe links are replaced');
+  assert.strictEqual(L4.questWikiUrl({ name: 'Ambulances Again?' }), 'https://escapefromtarkov.fandom.com/wiki/Ambulances_Again%3F');
+  console.log('Quest details tests passed');
+}

@@ -540,7 +540,43 @@
     return { levels, before };
   }
 
+  // ---------- quest details (Quests tab drop-down) ----------
+
+  // The items a quest takes from your stash, one row per hand-in, using the
+  // same rules as the keep list: category hand-ins become one "Any ..." row,
+  // small "either of these" choices list their items, and money is left out.
+  // Each row: { key, name, items, count, fir, optional, kind: 'item'|'choice'|'category' }
+  // `key` is the keep-list row it adds to (item id, or "group:<name>").
+  function questItemRows(task) {
+    const rows = [];
+    for (const obj of itemNeedsFromTask(task)) {
+      const items = obj.items.filter((i) => i && !CURRENCY_IDS.has(i.id));
+      if (!items.length) continue;
+      const base = { count: obj.count, fir: !!obj.foundInRaid, optional: !!obj.optional };
+      if (isCategoryObjective(items)) {
+        const name = categoryName(items);
+        rows.push({ ...base, kind: 'category', key: 'group:' + name.toLowerCase(), name, items });
+      } else if (items.length > 1) {
+        rows.push({ ...base, kind: 'choice', key: items[0].id, name: items.map((i) => i.name).join(' or '), items });
+      } else {
+        rows.push({ ...base, kind: 'item', key: items[0].id, name: items[0].name, items });
+      }
+    }
+    return rows;
+  }
+
+  // The quest's page on the Escape from Tarkov wiki (Fandom). Uses the link
+  // from the game data when it is a proper https wiki address, otherwise
+  // builds the standard one from the quest name.
+  const WIKI_BASE = 'https://escapefromtarkov.fandom.com/wiki/';
+  function questWikiUrl(task) {
+    const link = task && task.wikiLink;
+    if (typeof link === 'string' && /^https:\/\/escapefromtarkov\.fandom\.com\/wiki\/\S+$/.test(link)) return link;
+    const title = String((task && task.name) || '').trim().replace(/\s+/g, '_');
+    return title ? WIKI_BASE + encodeURIComponent(title).replace(/%2F/g, '/').replace(/%3A/g, ':') : null;
+  }
+
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { isCurrency, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { isCurrency, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });
