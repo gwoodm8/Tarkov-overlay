@@ -266,25 +266,133 @@ function applyScan(found, plan) {
 }
 
 // ---------- hideout tab ----------
+// A grid of module tiles. Tapping one opens a panel under its row with what
+// the next level needs, and a green Upgrade button.
+let openStation = null;
+
+function stationMax(s) {
+  return Math.max(0, ...s.levels.map((l) => l.level));
+}
+
+function formatDuration(sec) {
+  if (!sec) return 'Instant';
+  const h = Math.floor(sec / 3600);
+  const m = Math.round((sec % 3600) / 60);
+  return h ? `${h}h${m ? ' ' + m + 'm' : ''}` : `${m}m`;
+}
+
+function levelPips(built, max) {
+  return el('div', { class: 'pips', title: `Level ${built} of ${max}` },
+    Array.from({ length: max }, (_, i) => el('span', { class: 'pip' + (i < built ? ' on' : '') })));
+}
+
+function requirementList(lvl) {
+  const rows = [];
+  const byId = new Map(gameData.hideoutStations.map((x) => [x.id, x]));
+  for (const r of lvl.stationLevelRequirements || []) {
+    if (!r || !r.station) continue;
+    const have = progress.hideout[r.station.id] || 0;
+    const ok = have >= r.level;
+    rows.push(el('li', { class: 'req ' + (ok ? 'met' : 'unmet') },
+      el('span', { class: 'mark', text: ok ? '✓' : '✗' }),
+      el('span', { class: 'what', text: `${(byId.get(r.station.id) || r.station).name} level ${r.level}` })));
+  }
+  for (const r of lvl.traderRequirements || []) {
+    if (!r || !r.trader) continue;
+    const kind = r.requirementType === 'reputation' ? 'reputation' : 'loyalty level';
+    rows.push(el('li', { class: 'req info' },
+      el('span', { class: 'mark', text: '•' }),
+      el('span', { class: 'what', text: `${r.trader.name} ${kind} ${r.value}` })));
+  }
+  for (const r of lvl.skillRequirements || []) {
+    if (!r) continue;
+    rows.push(el('li', { class: 'req info' },
+      el('span', { class: 'mark', text: '•' }),
+      el('span', { class: 'what', text: `${r.name} skill level ${r.level}` })));
+  }
+  for (const r of lvl.itemRequirements || []) {
+    if (!r || !r.item) continue;
+    const money = KeepLogic.isCurrency(r.item.id);
+    rows.push(el('li', { class: 'req item-req', title: r.item.name },
+      icon(r.item, 'req-icon'),
+      el('span', { class: 'what', text: r.item.name }),
+      el('span', { class: 'n', text: money ? r.count.toLocaleString() : '×' + r.count })));
+  }
+  return rows.length ? el('ul', { class: 'reqs' }, rows) : el('p', { class: 'muted small', text: 'No requirements.' });
+}
+
+function stationPanel(s) {
+  const built = progress.hideout[s.id] || 0;
+  const max = stationMax(s);
+  const levels = s.levels.slice().sort((a, b) => a.level - b.level);
+  const next = levels.find((l) => l.level === built + 1);
+  const later = levels.filter((l) => l.level > built + 1);
+
+  const setLevel = (lvl) => {
+    progress.hideout[s.id] = Math.max(0, Math.min(max, lvl));
+    saveProgress();
+    recompute();
+    renderHideout();
+  };
+
+  const panel = el('div', { class: 'bunker-panel' });
+  if (next) {
+    panel.append(
+      el('div', { class: 'panel-head' },
+        el('b', { text: built === 0 ? `Build ${s.name}` : `Upgrade to level ${next.level}` }),
+        el('span', { class: 'muted small', text: '⏱ ' + formatDuration(next.constructionTime) })),
+      requirementList(next),
+      el('button', { class: 'upgrade-btn', text: built === 0 ? 'Build' : `Upgrade to level ${next.level}`, onclick: () => setLevel(built + 1) }));
+  } else {
+    panel.append(el('div', { class: 'panel-head' }, el('b', { text: 'Fully upgraded' })),
+      el('p', { class: 'muted small', text: 'Nothing left to collect for this module.' }));
+  }
+  if (later.length) {
+    panel.append(el('details', { class: 'later' },
+      el('summary', { text: `Later levels (${later.map((l) => l.level).join(', ')})` }),
+      later.map((l) => el('div', { class: 'later-level' },
+        el('div', { class: 'panel-head' }, el('b', { text: `Level ${l.level}` }), el('span', { class: 'muted small', text: '⏱ ' + formatDuration(l.constructionTime) })),
+        requirementList(l)))));
+  }
+  if (built > 0) {
+    panel.append(el('button', { class: 'link-btn', text: `Undo: set back to level ${built - 1}`, onclick: () => setLevel(built - 1) }));
+  }
+  return panel;
+}
+
+function stationImage(s) {
+  const plate = () => el('div', { class: 'noimg', text: s.name.slice(0, 2).toUpperCase() });
+  if (!s.imageLink) return plate();
+  const img = el('img', { src: s.imageLink, alt: '', loading: 'lazy' });
+  img.addEventListener('error', () => img.replaceWith(plate()));
+  return img;
+}
+
 function renderHideout() {
   const box = $('#hideout-list');
   box.replaceChildren();
   if (!gameData) return;
   const stations = gameData.hideoutStations.slice().sort((a, b) => a.name.localeCompare(b.name));
+  let maxed = 0;
   for (const s of stations) {
-    const max = Math.max(0, ...s.levels.map((l) => l.level));
-    const sel = el('select');
-    for (let i = 0; i <= max; i++) {
-      sel.append(el('option', { value: i, text: i === 0 ? 'Not built' : (i === max ? `Level ${i} (max)` : `Level ${i}`) }));
-    }
-    sel.value = String(progress.hideout[s.id] || 0);
-    sel.addEventListener('change', () => {
-      progress.hideout[s.id] = Number(sel.value);
-      saveProgress();
-      recompute();
+    const built = progress.hideout[s.id] || 0;
+    const max = stationMax(s);
+    if (built >= max) maxed++;
+    const isOpen = openStation === s.id;
+    const state = built >= max ? 'maxed' : built === 0 ? 'unbuilt' : 'built';
+    const tile = el('button', { class: `module ${state}${isOpen ? ' open' : ''}`, title: s.name },
+      stationImage(s),
+      el('span', { class: 'mname', text: s.name }),
+      levelPips(built, max),
+      el('span', { class: 'mstate', text: built >= max ? 'MAX' : built === 0 ? 'NOT BUILT' : `LVL ${built}/${max}` }));
+    tile.addEventListener('click', () => {
+      openStation = isOpen ? null : s.id;
+      renderHideout();
     });
-    box.append(el('div', { class: 'station' }, el('span', { text: s.name }), sel));
+    box.append(tile);
+    if (isOpen) box.append(stationPanel(s));
   }
+  $('#hideout-summary').textContent = `${maxed}/${stations.length} modules maxed`;
 }
 
 // ---------- settings tab ----------

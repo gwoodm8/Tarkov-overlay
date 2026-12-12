@@ -279,5 +279,7 @@
     };
   }
 
-  return { buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  const isCurrency = (id) => CURRENCY_IDS.has(id);
+
+  return { isCurrency, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });

@@ -8,6 +8,7 @@ const fs = require('fs');
 
 const API_URL = 'https://api.tarkov.dev/graphql';
 const CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000; // refresh game data every 6 hours
+const CACHE_VERSION = 2; // bump when QUERY changes so old caches are refetched
 
 const QUERY = `
 query KeepData($gm: GameMode) {
@@ -24,10 +25,13 @@ query KeepData($gm: GameMode) {
     }
   }
   hideoutStations(lang: en, gameMode: $gm) {
-    id name
+    id name imageLink
     levels {
-      level
+      level constructionTime
       itemRequirements { count item { id name shortName iconLink } }
+      stationLevelRequirements { level station { id name } }
+      traderRequirements { requirementType compareMethod value trader { name } }
+      skillRequirements { name level }
     }
   }
 }`;
@@ -79,11 +83,11 @@ async function getGameData(gameMode, force) {
   }
   const cacheName = `cache-${mode}.json`;
   const cached = readJson(cacheName, null);
-  const fresh = cached && Date.now() - cached.fetchedAt < CACHE_MAX_AGE_MS;
+  const fresh = cached && cached.version === CACHE_VERSION && Date.now() - cached.fetchedAt < CACHE_MAX_AGE_MS;
   if (cached && fresh && !force) return { ...cached, source: 'cache' };
   try {
     const data = await fetchGameData(mode);
-    const record = { fetchedAt: Date.now(), gameMode: mode, data };
+    const record = { version: CACHE_VERSION, fetchedAt: Date.now(), gameMode: mode, data };
     writeJson(cacheName, record);
     return { ...record, source: 'network' };
   } catch (err) {

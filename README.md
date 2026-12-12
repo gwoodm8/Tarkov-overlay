@@ -9,7 +9,7 @@ It lists every item you still need for your unfinished quests and hideout upgrad
 - **Keep list**: every item you still need, with totals. Sort by count, filter to FIR only.
 - **Quests**: tick quests you have finished. **Shift-click** a quest to tick every quest before it in its chain too, so you can catch up fast.
 - **Screen scan**: open the in-game Tasks screen and press `Ctrl+Shift+S`. The overlay reads your active quests off the screen and ticks every quest that had to be finished before them (see below).
-- **Hideout**: set each module's current level. Only higher levels count.
+- **Hideout**: a bunker-style grid of every module with its level. Tap a module to open a drop-down of everything the next upgrade needs (items, other modules, trader and skill levels, build time), then press the green **Upgrade** button once you've built it in game. Later levels are listed under it, and you can undo a misclick. Only levels you haven't built count toward the keep list.
 - **Settings**: PvP or PvE data, BEAR or USEC (hides the other faction's quests), Kappa-only mode, optional objectives, window opacity.
 
 Quest and hideout data comes from the community [tarkov.dev](https://tarkov.dev) API and refreshes every 6 hours (or on demand). Your progress is saved on your computer.
