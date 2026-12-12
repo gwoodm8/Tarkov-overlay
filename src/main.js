@@ -6,7 +6,7 @@ const { scanScreen, shutdownOcr } = require('./scan');
 const path = require('path');
 const fs = require('fs');
 
-const API_URL = 'https://api.tarkov.dev/graphql';
+const API_URL = process.env.TKO_API_URL || 'https://api.tarkov.dev/graphql'; // override for testing
 const CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000; // refresh game data every 6 hours
 const CACHE_VERSION = 2; // bump when QUERY changes so old caches are refetched
 
@@ -62,16 +62,47 @@ function writeJson(name, value) {
   fs.writeFileSync(file(name), JSON.stringify(value));
 }
 
+function isValidGameData(data) {
+  return !!data && Array.isArray(data.tasks) && Array.isArray(data.hideoutStations) && data.tasks.length > 0;
+}
+
+// Keeps the last raw answer from tarkov.dev on disk, so a failed load can be diagnosed.
+function saveApiDebug(status, body) {
+  try {
+    fs.mkdirSync(dataDir(), { recursive: true });
+    fs.writeFileSync(file('last-api-response.txt'), `HTTP ${status} at ${new Date().toISOString()}\n\n${String(body).slice(0, 20000)}`);
+  } catch {
+    // diagnostics only
+  }
+}
+
 async function fetchGameData(gameMode) {
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ query: QUERY, variables: { gm: gameMode } }),
-  });
+  let res;
+  try {
+    res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'tarkov-keep-overlay' },
+      body: JSON.stringify({ query: QUERY, variables: { gm: gameMode } }),
+      signal: AbortSignal.timeout(45000),
+    });
+  } catch (err) {
+    const why = err.name === 'TimeoutError' ? 'no answer within 45 seconds' : (err.cause && err.cause.message) || err.message;
+    throw new Error(`could not reach tarkov.dev (${why})`);
+  }
+  const body = await res.text();
+  saveApiDebug(res.status, body);
   if (!res.ok) throw new Error(`tarkov.dev answered HTTP ${res.status}`);
-  const json = await res.json();
-  if (json.errors && !json.data) throw new Error(json.errors.map((e) => e.message).join('; '));
-  return json.data;
+  let json;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    throw new Error('tarkov.dev sent something that is not game data (maybe a firewall or antivirus page)');
+  }
+  const errors = (json.errors || []).map((e) => e.message).filter(Boolean);
+  if (!isValidGameData(json.data)) {
+    throw new Error(errors.length ? `tarkov.dev reported: ${errors.slice(0, 3).join('; ')}` : 'tarkov.dev sent an empty answer');
+  }
+  return { data: json.data, warning: errors.length ? `tarkov.dev reported ${errors.length} problem(s) with some entries; most data loaded` : null };
 }
 
 async function getGameData(gameMode, force) {
@@ -83,15 +114,16 @@ async function getGameData(gameMode, force) {
   }
   const cacheName = `cache-${mode}.json`;
   const cached = readJson(cacheName, null);
-  const fresh = cached && cached.version === CACHE_VERSION && Date.now() - cached.fetchedAt < CACHE_MAX_AGE_MS;
+  const usable = cached && isValidGameData(cached.data);
+  const fresh = usable && cached.version === CACHE_VERSION && Date.now() - cached.fetchedAt < CACHE_MAX_AGE_MS;
   if (cached && fresh && !force) return { ...cached, source: 'cache' };
   try {
-    const data = await fetchGameData(mode);
+    const { data, warning } = await fetchGameData(mode);
     const record = { version: CACHE_VERSION, fetchedAt: Date.now(), gameMode: mode, data };
     writeJson(cacheName, record);
-    return { ...record, source: 'network' };
+    return { ...record, source: 'network', warning };
   } catch (err) {
-    if (cached) return { ...cached, source: 'cache', warning: `Could not refresh: ${err.message}` };
+    if (usable) return { ...cached, source: 'cache', warning: `Could not refresh: ${err.message}` };
     throw err;
   }
 }
@@ -198,6 +230,7 @@ ipcMain.handle('get-data', (_e, gameMode, force) => getGameData(gameMode, force)
 ipcMain.handle('get-progress', () => readJson('progress.json', null));
 ipcMain.handle('save-progress', (_e, progress) => writeJson('progress.json', progress));
 ipcMain.handle('get-hotkeys', () => HOTKEYS);
+ipcMain.handle('open-data-folder', () => shell.openPath(dataDir()));
 ipcMain.handle('get-opacity', () => win.getOpacity());
 ipcMain.handle('set-opacity', (_e, value) => {
   const v = Math.min(1, Math.max(0.3, Number(value) || 0.95));

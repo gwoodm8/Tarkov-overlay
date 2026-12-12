@@ -429,6 +429,7 @@ function bindSettings() {
   });
   $('#set-opacity').addEventListener('input', (e) => api.setOpacity(e.target.value));
   $('#btn-refresh').addEventListener('click', () => loadData(true));
+  $('#btn-data-folder').addEventListener('click', () => api.openDataFolder());
   $('#btn-reset').addEventListener('click', () => {
     if (!confirm('Clear all ticked quests and hideout levels?')) return;
     progress.completedTasks = {};
@@ -473,18 +474,47 @@ function bindChrome() {
 }
 
 // ---------- data ----------
+let dataError = null;
+
+function renderDataInfo(res) {
+  const box = $('#data-info');
+  const mode = progress.gameMode === 'pve' ? 'PvE' : 'PvP';
+  if (gameData) {
+    box.className = 'small';
+    box.textContent = `Game data (${mode}): ${gameData.tasks.length} quests, ${gameData.hideoutStations.length} hideout modules, updated ${new Date(res.fetchedAt).toLocaleString()}.`;
+  } else {
+    box.className = 'small error-text';
+    box.textContent = `Game data (${mode}) is not loaded: ${dataError || 'loading…'}`;
+  }
+}
+
+function showNoData() {
+  const msg = () => el('div', { class: 'verdict', text: `Game data isn't loaded yet${dataError ? ': ' + dataError : ''}. Go to Settings → Refresh game data.` });
+  for (const id of ['#search-results', '#keep-list', '#quest-list', '#hideout-list']) $(id).replaceChildren(msg());
+}
+
 async function loadData(force) {
   setStatus(force ? 'Refreshing game data from tarkov.dev…' : 'Loading game data…');
   try {
     const res = await api.getData(progress.gameMode, force);
+    if (!res || !res.data || !Array.isArray(res.data.tasks) || !Array.isArray(res.data.hideoutStations)) {
+      throw new Error('the data came back empty');
+    }
     gameData = res.data;
+    dataError = null;
     const when = new Date(res.fetchedAt).toLocaleString();
-    setStatus(res.warning ? `${res.warning} (using data from ${when})` : '', !!res.warning);
+    setStatus(res.warning ? `${res.warning} (data from ${when})` : '', !!res.warning);
+    renderDataInfo(res);
     recompute();
     renderQuests();
     renderHideout();
   } catch (err) {
-    setStatus('Could not load game data: ' + err.message + '. Check your internet connection, then Settings → Refresh.', true);
+    const msg = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    dataError = msg;
+    gameData = null;
+    setStatus('Could not load game data: ' + msg + '. Settings → Refresh game data to try again.', true);
+    renderDataInfo(null);
+    showNoData();
   }
 }
 

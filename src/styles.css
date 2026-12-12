@@ -273,3 +273,5 @@ input[type=search]:focus, select:focus { outline: none; border-color: var(--acce
 .later-level { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #3a3b34; display: flex; flex-direction: column; gap: 4px; }
 .link-btn { align-self: center; background: none; border: 0; color: var(--muted); font-size: 11px; text-decoration: underline; padding: 0; }
 .link-btn:hover { color: var(--text); }
+
+.error-text { color: var(--sell); }

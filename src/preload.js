@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('overlay', {
   getData: (gameMode, force) => ipcRenderer.invoke('get-data', gameMode, force),
   getProgress: () => ipcRenderer.invoke('get-progress'),
   saveProgress: (p) => ipcRenderer.invoke('save-progress', p),
+  openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
   getHotkeys: () => ipcRenderer.invoke('get-hotkeys'),
   getOpacity: () => ipcRenderer.invoke('get-opacity'),
   setOpacity: (v) => ipcRenderer.invoke('set-opacity', v),
