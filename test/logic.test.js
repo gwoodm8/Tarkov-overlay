@@ -328,3 +328,38 @@ console.log('All scan matching tests passed');
   assert.deepStrictEqual(L5.keepRowsForItem(needs, 'gpu'), []);
   console.log('Price check tests passed');
 }
+
+// ---------- hotkeys ----------
+{
+  const L6 = require('../src/logic.js');
+  assert.strictEqual(L6.normalizeHotkey('CommandOrControl+shift+k'), 'Ctrl+Shift+K');
+  assert.strictEqual(L6.normalizeHotkey('Shift+Control+K'), 'Ctrl+Shift+K', 'modifier order does not matter');
+  assert.strictEqual(L6.normalizeHotkey('f8'), 'F8');
+  assert.strictEqual(L6.normalizeHotkey('Ctrl+K+J'), null, 'two keys');
+  assert.strictEqual(L6.normalizeHotkey(''), null);
+  assert.strictEqual(L6.normalizeHotkey(42), null);
+
+  assert.deepStrictEqual(L6.hotkeyFromEvent({ code: 'KeyK', ctrlKey: true, shiftKey: true }), { accelerator: 'Ctrl+Shift+K' });
+  assert.deepStrictEqual(L6.hotkeyFromEvent({ code: 'ControlLeft', ctrlKey: true }), { pending: 'Ctrl+' }, 'only modifiers so far');
+  assert.deepStrictEqual(L6.hotkeyFromEvent({ code: 'F9', altKey: true }), { accelerator: 'Alt+F9' });
+  assert.deepStrictEqual(L6.hotkeyFromEvent({ code: 'Numpad5', ctrlKey: true }), { accelerator: 'Ctrl+num5' });
+  assert.ok(L6.hotkeyFromEvent({ code: 'AudioVolumeUp', ctrlKey: true }).error);
+
+  assert.strictEqual(L6.hotkeyProblem('Ctrl+Shift+K'), null);
+  assert.strictEqual(L6.hotkeyProblem('F8'), null, 'F-keys alone are fine');
+  assert.ok(L6.hotkeyProblem('K'), 'a plain letter would break the game');
+  assert.ok(L6.hotkeyProblem('Shift+K'), 'Shift+letter would break typing');
+  assert.ok(L6.hotkeyProblem('Alt+F4'), 'reserved by Windows');
+  assert.ok(L6.hotkeyProblem('Ctrl+C'), 'copy');
+  assert.ok(L6.hotkeyProblem('Ctrl+Shift'), 'no key');
+
+  const labels = { a: 'Show / hide' };
+  assert.deepStrictEqual(L6.hotkeyProblems({ a: 'Ctrl+Shift+K', b: 'Ctrl+Shift+J' }, labels), {});
+  const dup = L6.hotkeyProblems({ a: 'Ctrl+Shift+K', b: 'CommandOrControl+Shift+K' }, labels);
+  assert.deepStrictEqual(Object.keys(dup), ['b']);
+  assert.ok(/Show \/ hide/.test(dup.b), 'says what it clashes with');
+
+  assert.strictEqual(L6.formatHotkey('CommandOrControl+Shift+K'), 'Ctrl+Shift+K');
+  assert.strictEqual(L6.formatHotkey('Super+Alt+num5'), 'Alt+Win+Num 5');
+  console.log('Hotkey tests passed');
+}

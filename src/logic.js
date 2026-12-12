@@ -695,7 +695,119 @@
     return (needs || []).filter((r) => r.item.id === itemId || (r.group && r.members.some((m) => m.id === itemId)));
   }
 
+
+  // ---------- hotkeys ----------
+  // Hotkeys are stored as Electron accelerators, e.g. "Ctrl+Shift+K".
+  const MOD_ORDER = ['Ctrl', 'Alt', 'Shift', 'Super'];
+  const MOD_ALIASES = { commandorcontrol: 'Ctrl', cmdorctrl: 'Ctrl', control: 'Ctrl', ctrl: 'Ctrl', alt: 'Alt', option: 'Alt', altgr: 'Alt', shift: 'Shift', super: 'Super', meta: 'Super', command: 'Super', cmd: 'Super' };
+  const CODE_KEYS = {
+    Space: 'Space', Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert',
+    Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Escape: 'Esc',
+    ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', PrintScreen: 'PrintScreen',
+    Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'",
+    Comma: ',', Period: '.', Slash: '/', Backquote: '`',
+    NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult', NumpadDivide: 'numdiv', NumpadDecimal: 'numdec',
+  };
+  const MODIFIER_CODES = /^(Control|Shift|Alt|Meta|OS)(Left|Right)?$/;
+
+  function keyFromCode(code) {
+    let m;
+    if ((m = /^Key([A-Z])$/.exec(code))) return m[1];
+    if ((m = /^Digit(\d)$/.exec(code))) return m[1];
+    if ((m = /^F([1-9]|1\d|2[0-4])$/.exec(code))) return 'F' + m[1];
+    if ((m = /^Numpad(\d)$/.exec(code))) return 'num' + m[1];
+    return CODE_KEYS[code] || null;
+  }
+
+  // Turn a keydown event ({ code, ctrlKey, altKey, shiftKey, metaKey }) into
+  // an accelerator. Returns { accelerator } when a full combination was
+  // pressed, { pending: 'Ctrl+Shift+' } while only modifiers are held, or
+  // { error } for a key that can't be used.
+  function hotkeyFromEvent(e) {
+    const mods = [];
+    if (e.ctrlKey) mods.push('Ctrl');
+    if (e.altKey) mods.push('Alt');
+    if (e.shiftKey) mods.push('Shift');
+    if (e.metaKey) mods.push('Super');
+    if (MODIFIER_CODES.test(e.code || '')) return { pending: mods.length ? mods.join('+') + '+' : '' };
+    const key = keyFromCode(e.code || '');
+    if (!key) return { error: "That key can't be used for a hotkey. Try a letter, number or F-key." };
+    return { accelerator: mods.concat(key).join('+') };
+  }
+
+  // One spelling for each hotkey, so "CommandOrControl+shift+k" and
+  // "Shift+Ctrl+K" compare equal. Returns null for something unreadable.
+  function normalizeHotkey(acc) {
+    if (typeof acc !== 'string' || !acc.trim()) return null;
+    const parts = acc.split('+');
+    // "Ctrl+Plus" style and a trailing "+" key ("Ctrl++") both mean the plus key.
+    if (parts.length > 1 && parts[parts.length - 1] === '' ) { parts.pop(); parts[parts.length - 1] = 'Plus'; }
+    const mods = new Set();
+    let key = null;
+    for (const raw of parts) {
+      const p = raw.trim();
+      const mod = MOD_ALIASES[p.toLowerCase()];
+      if (mod) { mods.add(mod); continue; }
+      if (key || !p) return null;
+      key = p.length === 1 ? p.toUpperCase() : /^f\d+$/i.test(p) ? p.toUpperCase() : /^num/i.test(p) ? p.toLowerCase() : p[0].toUpperCase() + p.slice(1);
+    }
+    if (!key) return null;
+    return MOD_ORDER.filter((m) => mods.has(m)).concat(key).join('+');
+  }
+
+  // Keys Windows keeps for itself, or that would break typing everywhere.
+  const RESERVED_HOTKEYS = {
+    'Alt+F4': 'Alt+F4 closes windows.',
+    'Alt+Tab': 'Alt+Tab switches windows.',
+    'Ctrl+Alt+Delete': 'Ctrl+Alt+Delete is reserved by Windows.',
+    'Ctrl+Shift+Esc': 'Ctrl+Shift+Esc opens Task Manager.',
+    'Ctrl+Esc': 'Ctrl+Esc opens the Start menu.',
+    'Alt+Esc': 'Alt+Esc switches windows.',
+    'Super+L': 'Windows+L locks your PC.',
+    'Super+D': 'Windows+D shows the desktop.',
+    'Super+Tab': 'Windows+Tab is used by Windows.',
+    'Ctrl+C': 'Ctrl+C is copy.', 'Ctrl+V': 'Ctrl+V is paste.', 'Ctrl+X': 'Ctrl+X is cut.',
+    'Ctrl+A': 'Ctrl+A is select all.', 'Ctrl+Z': 'Ctrl+Z is undo.', 'Ctrl+Y': 'Ctrl+Y is redo.',
+  };
+
+  // Check one hotkey on its own. Returns an error message, or null if fine.
+  function hotkeyProblem(acc) {
+    const n = normalizeHotkey(acc);
+    if (!n) return "That isn't a key combination.";
+    if (RESERVED_HOTKEYS[n]) return RESERVED_HOTKEYS[n] + ' Pick another combination.';
+    const parts = n.split('+');
+    const key = parts[parts.length - 1];
+    const mods = parts.slice(0, -1);
+    const fKey = /^F([1-9]|1\d|2[0-4])$/.test(key);
+    if (!mods.length && !fKey) return `${key} on its own would stop that key working in the game. Add Ctrl or Alt (for example Ctrl+Shift+${key}).`;
+    if (mods.length === 1 && mods[0] === 'Shift' && !fKey) return `Shift+${key} is just a capital letter or symbol, so you couldn't type it anymore. Add Ctrl or Alt.`;
+    if (key === 'Esc' && mods.length < 2) return 'Esc is used to cancel. Pick another key.';
+    return null;
+  }
+
+  // Check a full set of hotkeys ({ action: accelerator }). Returns
+  // { action: message } for every action with a problem (empty if all fine).
+  function hotkeyProblems(keys, labels) {
+    const out = {};
+    const seen = new Map();
+    for (const [action, acc] of Object.entries(keys || {})) {
+      const problem = hotkeyProblem(acc);
+      if (problem) { out[action] = problem; continue; }
+      const n = normalizeHotkey(acc);
+      if (seen.has(n)) {
+        const other = seen.get(n);
+        out[action] = `${n} is already used for "${(labels && labels[other]) || other}".`;
+      } else seen.set(n, action);
+    }
+    return out;
+  }
+
+  function formatHotkey(acc) {
+    const n = normalizeHotkey(acc) || String(acc || '');
+    return n.replace(/\bSuper\b/, 'Win').replace(/\bnum(\d)\b/, 'Num $1').replace(/\bnum(add|sub|mult|div|dec)\b/, (m, k) => 'Num ' + { add: '+', sub: '-', mult: '*', div: '/', dec: '.' }[k]);
+  }
+
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });

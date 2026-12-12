@@ -2,6 +2,7 @@
 // This app never reads game memory, files or packets. It only shows public
 // data from api.tarkov.dev, so there is nothing for anti-cheat to detect.
 const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } = require('electron');
+const KeepLogic = require('./logic.js');
 const { scanScreen, scanAroundCursor, tooltipBoundsDip, shutdownOcr } = require('./scan');
 const { fetchFromJson } = require('./jsondata');
 const path = require('path');
@@ -110,13 +111,23 @@ const HIDEOUT_QUERIES = [
   }`,
 ];
 
-const HOTKEYS = {
-  toggle: 'CommandOrControl+Shift+K',
-  search: 'CommandOrControl+Shift+F',
-  clickThrough: 'CommandOrControl+Shift+L',
-  scan: 'CommandOrControl+Shift+S',
-  price: 'CommandOrControl+Shift+P',
+const DEFAULT_HOTKEYS = {
+  toggle: 'Ctrl+Shift+K',
+  search: 'Ctrl+Shift+F',
+  clickThrough: 'Ctrl+Shift+L',
+  scan: 'Ctrl+Shift+S',
+  price: 'Ctrl+Shift+P',
 };
+const HOTKEY_LABELS = {
+  toggle: 'Show / hide overlay',
+  search: 'Jump to search',
+  clickThrough: 'Click-through on / off',
+  scan: 'Scan the Tasks screen',
+  price: 'Price check item under mouse',
+};
+// The user's hotkeys (hotkeys.json over the defaults); set in loadHotkeys().
+let HOTKEYS = { ...DEFAULT_HOTKEYS };
+let failedHotkeys = []; // actions whose key another program already holds
 
 let win = null;
 let clickThrough = false;
@@ -299,24 +310,134 @@ async function getGameData(gameMode, force) {
   }
 }
 
+// ---------- window: a thin bar at the top of the screen that drops down ----------
+// Collapsed, the window is a small strip at the top edge that ignores the
+// mouse completely, so clicks always reach the game. The app watches where the
+// mouse is (just its position on screen, nothing from the game): resting it on
+// the strip, or pressing the show/hide hotkey, drops the full panel down.
+const BAR = { width: 240, height: 8 };
+const HOVER_OPEN_MS = 250;   // rest the mouse on the bar this long to open
+const HOVER_CLOSE_MS = 700;  // a hover-opened panel closes after the mouse leaves for this long
+const SLIDE_MS = 200;        // matches the CSS slide animation
+
+// mode: 'hover' (opened by resting the mouse on the bar; closes when the mouse
+// leaves), 'pinned' (opened by hover, then clicked into; closes when you click
+// back into the game), 'hotkey' (stays until the hotkey or Collapse button).
+let dock = { open: false, mode: null };
+let shrinkTimer = null;
+
+function windowSettings() {
+  return readJson('window.json', {});
+}
+
+function dockDisplay() {
+  return screen.getPrimaryDisplay();
+}
+
+function panelBounds() {
+  const d = dockDisplay().bounds;
+  const settings = windowSettings();
+  const width = Math.min(Math.max(settings.width || 420, 320), d.width - 40);
+  const height = Math.min(Math.max(settings.height || 640, 240), d.height - 40);
+  const pos = settings.dock || 'center';
+  const x = pos === 'left' ? d.x + 20 : pos === 'right' ? d.x + d.width - width - 20 : d.x + Math.round((d.width - width) / 2);
+  return { x, y: d.y, width, height };
+}
+
+function barBounds() {
+  const p = panelBounds();
+  return { x: p.x + Math.round((p.width - BAR.width) / 2), y: p.y, width: BAR.width, height: BAR.height };
+}
+
+function applyMouseMode() {
+  const ignore = !dock.open || clickThrough;
+  if (ignore) win.setIgnoreMouseEvents(true, { forward: true });
+  else win.setIgnoreMouseEvents(false);
+}
+
+function openDock(mode, focus) {
+  if (!win || win.isDestroyed()) return;
+  clearTimeout(shrinkTimer);
+  if (!dock.open) {
+    dock = { open: true, mode };
+    win.setBounds(panelBounds());
+    applyMouseMode();
+    win.webContents.send('dock', { open: true });
+  } else if (mode !== 'hover') {
+    dock.mode = mode; // a hotkey keeps a hover-opened panel open
+  }
+  win.setAlwaysOnTop(true, 'screen-saver');
+  if (!win.isVisible()) win.showInactive();
+  if (focus) {
+    win.show();
+    win.focus();
+  }
+}
+
+function closeDock() {
+  if (!win || win.isDestroyed() || !dock.open) return;
+  dock = { open: false, mode: null };
+  if (clickThrough) setClickThrough(false);
+  applyMouseMode();
+  win.webContents.send('dock', { open: false });
+  if (win.isFocused()) win.blur();
+  clearTimeout(shrinkTimer);
+  shrinkTimer = setTimeout(() => {
+    if (!dock.open && win && !win.isDestroyed()) win.setBounds(barBounds());
+  }, SLIDE_MS);
+}
+
+function toggleDock() {
+  if (dock.open) closeDock();
+  else openDock('hotkey');
+}
+
+function placeWindow() {
+  if (!win || win.isDestroyed()) return;
+  win.setBounds(dock.open ? panelBounds() : barBounds());
+}
+
+// Watch the mouse position to open on hover and close a hover-opened panel.
+let hoverSince = 0;
+let leftSince = 0;
+function watchMouse() {
+  if (!win || win.isDestroyed() || !win.isVisible() || scanning || priceChecking || capturingHotkey) return;
+  const p = screen.getCursorScreenPoint();
+  const now = Date.now();
+  if (!dock.open) {
+    const b = barBounds();
+    const onBar = p.y >= b.y && p.y <= b.y + b.height + 2 && p.x >= b.x - 10 && p.x <= b.x + b.width + 10;
+    hoverSince = onBar ? hoverSince || now : 0;
+    if (onBar && now - hoverSince >= HOVER_OPEN_MS) {
+      hoverSince = 0;
+      leftSince = 0;
+      openDock('hover');
+    }
+  } else if (dock.mode === 'hover') {
+    const b = win.getBounds();
+    const m = 24; // a little slack so the edge doesn't snap it shut
+    const inside = p.x >= b.x - m && p.x <= b.x + b.width + m && p.y >= b.y - m && p.y <= b.y + b.height + m;
+    leftSince = inside ? 0 : leftSince || now;
+    if (!inside && now - leftSince >= HOVER_CLOSE_MS) {
+      leftSince = 0;
+      closeDock();
+    }
+  }
+}
+
 function createWindow() {
-  const settings = readJson('window.json', {});
-  const area = screen.getPrimaryDisplay().workArea;
-  const width = settings.width || 420;
-  const height = settings.height || 640;
+  const settings = windowSettings();
+  const bar = barBounds();
 
   win = new BrowserWindow({
-    width,
-    height,
-    x: settings.x ?? area.x + area.width - width - 20,
-    y: settings.y ?? area.y + 80,
-    minWidth: 320,
-    minHeight: 240,
+    ...bar,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: false,
-    resizable: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
     show: false,
     backgroundColor: '#00000000',
     title: 'Tarkov Keep Overlay',
@@ -332,15 +453,31 @@ function createWindow() {
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.setOpacity(settings.opacity || 0.95);
+  applyMouseMode();
   win.loadFile(path.join(__dirname, 'index.html'));
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    win.showInactive();
+    // The very first time, open the panel so the new user can see the app.
+    if (!settings.introShown) {
+      writeJson('window.json', { ...windowSettings(), introShown: true });
+      openDock('hotkey');
+      win.webContents.send('dock-intro');
+    }
+  });
 
-  const saveBounds = () => {
-    if (!win || win.isDestroyed()) return;
-    writeJson('window.json', { ...readJson('window.json', {}), ...win.getBounds() });
-  };
-  win.on('moved', saveBounds);
-  win.on('resized', saveBounds);
+  // Clicking into a hover-opened panel keeps it open while you use it;
+  // clicking back into the game then tucks it away.
+  win.on('focus', () => {
+    if (dock.open && dock.mode === 'hover') dock.mode = 'pinned';
+  });
+  win.on('blur', () => {
+    if (dock.open && dock.mode === 'pinned' && !capturingHotkey) closeDock();
+  });
+
+  setInterval(watchMouse, 80);
+  screen.on('display-metrics-changed', placeWindow);
+  screen.on('display-added', placeWindow);
+  screen.on('display-removed', placeWindow);
 
   // Open links (wiki) in the normal browser, never inside the overlay.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -352,24 +489,106 @@ function createWindow() {
 
 function setClickThrough(on) {
   clickThrough = on;
-  win.setIgnoreMouseEvents(on, { forward: true });
+  applyMouseMode();
   win.webContents.send('click-through', on);
 }
 
-function registerHotkeys() {
-  globalShortcut.register(HOTKEYS.toggle, () => {
-    if (win.isVisible()) win.hide();
-    else win.showInactive();
-  });
-  globalShortcut.register(HOTKEYS.search, () => {
+// ---------- hotkeys ----------
+const HOTKEY_ACTIONS = {
+  toggle: () => toggleDock(),
+  search: () => {
     if (clickThrough) setClickThrough(false);
-    win.show();
-    win.focus();
+    openDock('hotkey', true);
     win.webContents.send('focus-search');
-  });
-  globalShortcut.register(HOTKEYS.clickThrough, () => setClickThrough(!clickThrough));
-  globalShortcut.register(HOTKEYS.scan, () => runScan());
-  globalShortcut.register(HOTKEYS.price, () => runPriceCheck());
+  },
+  clickThrough: () => {
+    if (!dock.open) openDock('hotkey');
+    setClickThrough(!clickThrough);
+  },
+  scan: () => runScan(),
+  price: () => runPriceCheck(),
+};
+let capturingHotkey = false;
+
+function loadHotkeys() {
+  const saved = readJson('hotkeys.json', {});
+  const keys = { ...DEFAULT_HOTKEYS };
+  for (const action of Object.keys(DEFAULT_HOTKEYS)) {
+    const n = KeepLogic.normalizeHotkey(saved[action]);
+    if (n) keys[action] = n;
+  }
+  // Anything broken or doubled up in the file goes back to its default.
+  const problems = KeepLogic.hotkeyProblems(keys, HOTKEY_LABELS);
+  for (const action of Object.keys(problems)) keys[action] = DEFAULT_HOTKEYS[action];
+  HOTKEYS = keys;
+}
+
+function registerHotkeys() {
+  globalShortcut.unregisterAll();
+  failedHotkeys = [];
+  for (const [action, accelerator] of Object.entries(HOTKEYS)) {
+    let ok = false;
+    try {
+      ok = globalShortcut.register(accelerator, HOTKEY_ACTIONS[action]);
+    } catch {
+      ok = false;
+    }
+    if (!ok) failedHotkeys.push(action);
+  }
+}
+
+function hotkeyInfo(extra) {
+  return { keys: { ...HOTKEYS }, defaults: { ...DEFAULT_HOTKEYS }, labels: HOTKEY_LABELS, failed: failedHotkeys.slice(), ...extra };
+}
+
+function saveHotkeys() {
+  writeJson('hotkeys.json', HOTKEYS);
+}
+
+// Try a new key for one action. The old one stays if anything is wrong.
+function setHotkey(action, accelerator) {
+  capturingHotkey = false;
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_HOTKEYS, action)) return hotkeyInfo({ error: 'Unknown hotkey.' });
+  const n = KeepLogic.normalizeHotkey(accelerator);
+  const problem = KeepLogic.hotkeyProblems({ ...HOTKEYS, [action]: n || '' }, HOTKEY_LABELS)[action];
+  if (problem) {
+    registerHotkeys();
+    return hotkeyInfo({ error: problem, action });
+  }
+  // Is it free? Another program may already own it.
+  globalShortcut.unregisterAll();
+  let free = false;
+  try {
+    free = globalShortcut.register(n, () => {});
+  } catch {
+    free = false;
+  }
+  globalShortcut.unregisterAll();
+  if (!free) {
+    registerHotkeys();
+    return hotkeyInfo({ error: `${KeepLogic.formatHotkey(n)} is already used by Windows or another program. Pick another combination.`, action });
+  }
+  HOTKEYS = { ...HOTKEYS, [action]: n };
+  saveHotkeys();
+  registerHotkeys();
+  return hotkeyInfo({ action });
+}
+
+function resetHotkeys() {
+  capturingHotkey = false;
+  HOTKEYS = { ...DEFAULT_HOTKEYS };
+  saveHotkeys();
+  registerHotkeys();
+  return hotkeyInfo();
+}
+
+// While the user is pressing a new combination in Settings, the current
+// hotkeys are switched off so the keys reach the Settings box.
+function setHotkeyCapture(on) {
+  if (on === capturingHotkey) return;
+  capturingHotkey = on;
+  if (on) globalShortcut.unregisterAll();
+  else registerHotkeys();
 }
 
 function overlaps(a, b) {
@@ -385,7 +604,7 @@ async function runPriceCheck() {
   const point = screen.getCursorScreenPoint();
   const bounds = win.getBounds();
   const visible = win.isVisible();
-  if (visible && overlaps(bounds, { x: point.x, y: point.y, width: 1, height: 1 })) {
+  if (visible && dock.open && overlaps(bounds, { x: point.x, y: point.y, width: 1, height: 1 })) {
     win.webContents.send('price-check-hovered');
     return;
   }
@@ -404,7 +623,7 @@ async function runPriceCheck() {
     win.webContents.send('price-result', { error: err.message });
   } finally {
     if (covering) win.setOpacity(readJson('window.json', {}).opacity || 0.95);
-    if (!win.isVisible()) win.showInactive();
+    openDock('hotkey'); // show the answer; it stays until you collapse it
     win.webContents.send('scan-state', { busy: false, what: 'price' });
     priceChecking = false;
   }
@@ -420,7 +639,7 @@ async function runScan() {
   try {
     win.webContents.send('scan-state', { busy: true });
     if (wasVisible) {
-      win.hide();
+      win.hide(); // the screenshot must not include the overlay
       await new Promise((r) => setTimeout(r, 250)); // let the window disappear first
     }
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -431,7 +650,8 @@ async function runScan() {
   } finally {
     scanning = false;
     if (clickThrough) setClickThrough(false);
-    win.show();
+    win.showInactive();
+    openDock('hotkey'); // show the results; they stay until you collapse
     win.webContents.send('scan-state', { busy: false });
   }
 }
@@ -439,7 +659,17 @@ async function runScan() {
 ipcMain.handle('get-data', (_e, gameMode, force) => getGameData(gameMode, force));
 ipcMain.handle('get-progress', () => readJson('progress.json', null));
 ipcMain.handle('save-progress', (_e, progress) => writeJson('progress.json', progress));
-ipcMain.handle('get-hotkeys', () => HOTKEYS);
+ipcMain.handle('get-hotkeys', () => hotkeyInfo());
+ipcMain.handle('set-hotkey', (_e, action, accelerator) => setHotkey(String(action), String(accelerator)));
+ipcMain.handle('reset-hotkeys', () => resetHotkeys());
+ipcMain.handle('hotkey-capture', (_e, on) => setHotkeyCapture(!!on));
+ipcMain.handle('get-dock', () => ({ open: dock.open, position: windowSettings().dock || 'center' }));
+ipcMain.handle('set-dock-position', (_e, pos) => {
+  const v = ['left', 'center', 'right'].includes(pos) ? pos : 'center';
+  writeJson('window.json', { ...windowSettings(), dock: v });
+  placeWindow();
+  return v;
+});
 ipcMain.handle('open-data-folder', () => shell.openPath(dataDir()));
 ipcMain.handle('get-opacity', () => win.getOpacity());
 ipcMain.handle('set-opacity', (_e, value) => {
@@ -449,14 +679,15 @@ ipcMain.handle('set-opacity', (_e, value) => {
 });
 ipcMain.handle('set-click-through', (_e, on) => setClickThrough(!!on));
 ipcMain.handle('scan', () => runScan());
-ipcMain.handle('hide', () => win.hide());
+ipcMain.handle('hide', () => closeDock());
 ipcMain.handle('quit', () => app.quit());
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => win && win.show());
+  app.on('second-instance', () => openDock('hotkey', true));
   app.whenReady().then(() => {
+    loadHotkeys();
     createWindow();
     registerHotkeys();
   });

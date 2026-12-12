@@ -41,18 +41,29 @@ The first `npm start` downloads Electron itself ("Downloading Electron binary...
 
 **Set Tarkov to *Borderless* (Settings → Graphics → Screen mode).** An overlay cannot draw over exclusive *Fullscreen* mode.
 
+## The top bar
+
+The overlay lives in a thin gold bar at the top edge of your screen. While it's just the bar, every click goes straight through to the game.
+
+- **Open it**: rest your mouse on the bar for a moment, or press `Ctrl+Shift+K`. The panel slides down.
+- **Close it**: press **▲ Collapse** at the bottom of the panel, the ▴ button at the top, or `Ctrl+Shift+K` again.
+- If you opened it with the mouse, it tucks itself away when you move the mouse off it. If you clicked into it, it tucks away when you click back into the game. If you opened it with a hotkey (or a scan or price check opened it), it stays open until you close it.
+- Move the bar to the left, centre or right of the screen in **Settings → Top bar position**. It sits on your main monitor.
+
 ## Hotkeys
+
+These are the defaults. Change any of them in **Settings → Hotkeys**: click the box, then press the new combination. The overlay warns you if a combination is already used for something else in the app, is used by Windows or another program, or would get in the way of typing or the game (for example a letter on its own). **Reset to default** puts them all back.
 
 | Keys | Action |
 | --- | --- |
-| `Ctrl+Shift+K` | Show or hide the overlay |
-| `Ctrl+Shift+F` | Show the overlay and jump to the search box |
-| `Ctrl+Shift+L` | Click-through on/off (clicks go to the game while it stays visible) |
+| `Ctrl+Shift+K` | Open or collapse the overlay |
+| `Ctrl+Shift+F` | Open the overlay and jump to the search box |
+| `Ctrl+Shift+L` | Click-through on/off (clicks go to the game while it stays open) |
 | `Ctrl+Shift+S` | Scan the in-game Tasks screen |
 | `Ctrl+Shift+P` | Price check the item under the mouse (in game or in the overlay) |
-| `Esc` (in search) | Clear the search, then hide |
+| `Esc` (in search) | Clear the search, then collapse |
 
-Drag the title bar to move it; drag the edges to resize. Position, size and opacity are remembered.
+Opacity, bar position and your hotkeys are remembered.
 
 ## Screen scan
 

@@ -7,14 +7,15 @@
   <title>Tarkov Keep Overlay</title>
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="docked">
+  <div id="dock-bar" title="Rest the mouse here to open"><div class="pill"></div></div>
   <div id="app">
     <header id="titlebar">
       <span class="title">KEEP OR SELL?</span>
       <span id="lock-badge" class="badge hidden" title="Clicks pass through to the game">CLICK-THROUGH</span>
       <span class="spacer"></span>
       <button id="btn-lock" class="icon" title="Click-through (lets clicks reach the game)">🔒</button>
-      <button id="btn-hide" class="icon" title="Hide (use the hotkey to bring it back)">–</button>
+      <button id="btn-hide" class="icon" title="Collapse to the top bar">▴</button>
       <button id="btn-quit" class="icon" title="Quit">×</button>
     </header>
 
@@ -105,10 +106,27 @@
         </div>
         <div id="data-info" class="small"></div>
         <button id="btn-data-folder" class="link-btn" style="align-self:flex-start">Open the app's data folder</button>
-        <div id="hotkeys" class="muted small"></div>
+        <div class="field">
+          <label for="set-dock">Top bar position</label>
+          <select id="set-dock">
+            <option value="left">Left</option>
+            <option value="center">Centre</option>
+            <option value="right">Right</option>
+          </select>
+        </div>
+        <div class="hotkey-box">
+          <div class="hotkey-head"><b>Hotkeys</b><button id="btn-hotkeys-reset" class="small-btn">Reset to default</button></div>
+          <p class="muted small">Click a box, then press the new key combination. Esc cancels.</p>
+          <div id="hotkeys"></div>
+          <div id="hotkey-msg" class="small"></div>
+        </div>
         <p class="muted small">Data: tarkov.dev community API. This overlay never reads the game; it only shows public data and your own ticks.</p>
       </section>
     </main>
+
+    <footer id="dock-foot">
+      <button id="btn-collapse" title="Tuck the overlay back into the bar at the top of the screen">▲ Collapse</button>
+    </footer>
   </div>
   <script src="logic.js"></script>
   <script src="renderer.js"></script>

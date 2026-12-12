@@ -24,13 +24,52 @@ html, body {
 
 #app {
   height: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-top: 3px solid var(--accent);
+  border-radius: 0 0 8px 8px;
   overflow: hidden;
+  /* Slides down out of the top bar. */
+  transform: translateY(-100%);
+  opacity: 0;
+  transition: transform 0.2s ease-out, opacity 0.2s ease-out;
 }
+body.open #app { transform: none; opacity: 1; }
+body.docked #app { display: none; }
+html, body { overflow: hidden; }
+
+/* The thin bar at the top of the screen while collapsed. */
+#dock-bar { display: none; height: 100%; justify-content: center; align-items: flex-start; }
+body.docked #dock-bar { display: flex; }
+#dock-bar .pill {
+  width: 240px;
+  height: 5px;
+  background: var(--accent);
+  opacity: 0.55;
+  border-radius: 0 0 6px 6px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+/* Collapse button along the bottom of the panel. */
+#dock-foot { flex: none; padding: 4px 8px 6px; background: var(--panel); border-top: 1px solid var(--line); }
+#btn-collapse { width: 100%; padding: 5px; font-weight: 700; letter-spacing: 0.06em; }
+
+/* Hotkey settings */
+.hotkey-box { border: 1px solid var(--line); border-radius: 4px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.hotkey-box p { margin: 0; }
+.hotkey-head { display: flex; align-items: center; justify-content: space-between; }
+.small-btn { font-size: 11px; padding: 2px 8px; }
+.hotkey-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.hotkey-row .what { flex: 1; }
+.hotkey-row button.key { min-width: 130px; text-align: center; font-family: Consolas, monospace; font-size: 12px; }
+.hotkey-row button.key.capturing { border-color: var(--accent); color: var(--accent); }
+.hotkey-row.failed button.key { border-color: var(--sell); color: var(--sell); }
+#hotkey-msg.error { color: var(--sell); }
+#hotkey-msg.ok { color: var(--keep); }
+
 
 #titlebar {
   display: flex;
@@ -38,10 +77,8 @@ html, body {
   gap: 6px;
   padding: 6px 8px;
   background: var(--panel);
-  -webkit-app-region: drag;
 }
 #titlebar .title { font-weight: 700; letter-spacing: 0.08em; color: var(--accent); }
-#titlebar button { -webkit-app-region: no-drag; }
 .spacer { flex: 1; }
 
 button {

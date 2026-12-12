@@ -778,6 +778,10 @@ function bindChrome() {
   $('#quest-items-only').addEventListener('change', renderQuests);
   $('#quest-hide-done').addEventListener('change', renderQuests);
   $('#btn-hide').addEventListener('click', () => api.hide());
+  $('#btn-collapse').addEventListener('click', () => api.hide());
+  api.onDock(({ open }) => setDocked(open));
+  api.onDockIntro(() => setStatus(`Tip: this panel tucks into a thin bar at the top of the screen. Rest your mouse on the bar or press ${KeepLogic.formatHotkey(hotkeys.keys.toggle)} to open it again.`));
+  $('#set-dock').addEventListener('change', (e) => api.setDockPosition(e.target.value));
   $('#btn-quit').addEventListener('click', () => api.quit());
   $('#btn-lock').addEventListener('click', () => api.setClickThrough(true));
 
@@ -786,6 +790,119 @@ function bindChrome() {
     $('#search').select();
   });
   api.onClickThrough((on) => $('#lock-badge').classList.toggle('hidden', !on));
+}
+
+// ---------- top bar / drop-down ----------
+let dockTimer = null;
+function setDocked(open) {
+  clearTimeout(dockTimer);
+  const body = document.body;
+  if (open) {
+    body.classList.remove('docked');
+    // Two frames so the slide starts from the folded-up position.
+    requestAnimationFrame(() => requestAnimationFrame(() => body.classList.add('open')));
+  } else {
+    body.classList.remove('open');
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    dockTimer = setTimeout(() => body.classList.add('docked'), 190);
+  }
+}
+
+// ---------- hotkey settings ----------
+let hotkeys = { keys: {}, defaults: {}, labels: {}, failed: [] };
+let capturing = null; // { action, button }
+
+function hotkeyMessage(text, kind) {
+  const box = $('#hotkey-msg');
+  box.className = 'small ' + (kind || '');
+  box.textContent = text || '';
+}
+
+function renderHotkeys() {
+  const fmt = KeepLogic.formatHotkey;
+  const order = ['toggle', 'search', 'clickThrough', 'scan', 'price'];
+  $('#hotkeys').replaceChildren(...order.filter((a) => hotkeys.keys[a]).map((action) => {
+    const failed = hotkeys.failed.includes(action);
+    const button = el('button', { class: 'key', text: fmt(hotkeys.keys[action]), title: 'Click, then press the new keys' });
+    button.addEventListener('click', () => startCapture(action, button));
+    return el('div', { class: 'hotkey-row' + (failed ? ' failed' : '') },
+      el('span', { class: 'what', text: hotkeys.labels[action] || action }),
+      button);
+  }));
+  $('#scan-hint').textContent = `or press ${fmt(hotkeys.keys.scan)} with the in-game Tasks screen open`;
+  if (hotkeys.failed.length && !capturing) {
+    hotkeyMessage(`Not working: ${hotkeys.failed.map((a) => `${fmt(hotkeys.keys[a])} (${hotkeys.labels[a]})`).join(', ')}. Another program already uses ${hotkeys.failed.length === 1 ? 'it' : 'them'}. Click ${hotkeys.failed.length === 1 ? 'it' : 'one'} to choose a different combination.`, 'error');
+  }
+}
+
+function startCapture(action, button) {
+  if (capturing) stopCapture();
+  capturing = { action, button };
+  button.classList.add('capturing');
+  button.textContent = 'Press keys…';
+  hotkeyMessage(`Press the new keys for "${hotkeys.labels[action]}". Esc cancels.`);
+  api.hotkeyCapture(true);
+}
+
+function stopCapture() {
+  if (!capturing) return;
+  capturing = null;
+  api.hotkeyCapture(false);
+  renderHotkeys();
+}
+
+async function finishCapture(accelerator) {
+  const { action } = capturing;
+  capturing = null;
+  const res = await api.setHotkey(action, accelerator);
+  hotkeys = res;
+  renderHotkeys();
+  if (res.error) hotkeyMessage(res.error, 'error');
+  else hotkeyMessage(`${hotkeys.labels[action]} is now ${KeepLogic.formatHotkey(res.keys[action])}.`, 'ok');
+}
+
+function bindHotkeySettings() {
+  // Capture phase, so the keys never reach the search box or tabs.
+  window.addEventListener('keydown', (e) => {
+    if (!capturing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (e.code === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+      stopCapture();
+      hotkeyMessage('');
+      return;
+    }
+    const r = KeepLogic.hotkeyFromEvent(e);
+    if (r.pending !== undefined) {
+      capturing.button.textContent = (r.pending ? KeepLogic.formatHotkey(r.pending.slice(0, -1)) + '+' : '') + '…';
+      return;
+    }
+    if (r.error) {
+      hotkeyMessage(r.error, 'error');
+      return;
+    }
+    const problem = KeepLogic.hotkeyProblems({ ...hotkeys.keys, [capturing.action]: r.accelerator }, hotkeys.labels)[capturing.action];
+    if (problem) {
+      // Stay in capture mode so they can just try another combination.
+      hotkeyMessage(problem + ' Try again, or press Esc to cancel.', 'error');
+      capturing.button.textContent = 'Press keys…';
+      return;
+    }
+    finishCapture(r.accelerator);
+  }, true);
+  window.addEventListener('blur', () => {
+    if (capturing) { stopCapture(); hotkeyMessage(''); }
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (capturing && e.target !== capturing.button) { stopCapture(); hotkeyMessage(''); }
+  });
+  $('#btn-hotkeys-reset').addEventListener('click', async () => {
+    stopCapture();
+    hotkeys = await api.resetHotkeys();
+    renderHotkeys();
+    if (!hotkeys.failed.length) hotkeyMessage('All hotkeys are back to their defaults.', 'ok');
+  });
 }
 
 // ---------- data ----------
@@ -847,20 +964,17 @@ async function init() {
   progress = KeepLogic.normalizeProgress(await api.getProgress());
   syncSettingsForm();
   $('#set-opacity').value = await api.getOpacity();
-  const keys = await api.getHotkeys();
-  const fmt = (k) => k.replace('CommandOrControl', 'Ctrl');
-  $('#hotkeys').replaceChildren(
-    el('div', { text: `${fmt(keys.toggle)}: show / hide overlay` }),
-    el('div', { text: `${fmt(keys.search)}: jump to item search` }),
-    el('div', { text: `${fmt(keys.clickThrough)}: toggle click-through` }),
-    el('div', { text: `${fmt(keys.scan)}: scan the in-game Tasks screen` }),
-    el('div', { text: `${fmt(keys.price)}: price check the item under the mouse (in game or in this window)` }));
-  bindScan(fmt(keys.scan));
+  hotkeys = await api.getHotkeys();
+  bindScan(KeepLogic.formatHotkey(hotkeys.keys.scan));
+  renderHotkeys();
+  bindHotkeySettings();
+  const dock = await api.getDock();
+  $('#set-dock').value = dock.position;
+  if (dock.open) setDocked(true);
   bindPriceCheck();
   bindChrome();
   bindSettings();
   await loadData(false);
-  $('#search').focus();
 }
 
 init();
