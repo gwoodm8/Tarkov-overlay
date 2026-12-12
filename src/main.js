@@ -8,33 +8,75 @@ const fs = require('fs');
 
 const API_URL = process.env.TKO_API_URL || 'https://api.tarkov.dev/graphql'; // override for testing
 const CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000; // refresh game data every 6 hours
-const CACHE_VERSION = 2; // bump when QUERY changes so old caches are refetched
+const PARTIAL_CACHE_MAX_AGE_MS = 30 * 60 * 1000; // sooner when only part of it loaded
+const CACHE_VERSION = 3; // bump when the queries change so old caches are refetched
 
-const QUERY = `
-query KeepData($gm: GameMode) {
-  tasks(lang: en, gameMode: $gm) {
-    id name kappaRequired lightkeeperRequired factionName minPlayerLevel wikiLink
-    trader { name }
-    taskRequirements { task { id } status }
-    objectives {
-      id type optional description
-      ... on TaskObjectiveItem {
-        count foundInRaid
-        items { id name shortName iconLink }
+// The data is fetched as two separate requests, each with a detailed version
+// and slimmer fallbacks. tarkov.dev answers any request its main server can't
+// handle (slow, overloaded or rejected) with "GraphQL server unavailable", so
+// smaller requests that ask for less have a better chance of getting through.
+const TASK_QUERIES = [
+  `query Tasks($gm: GameMode) {
+    tasks(lang: en, gameMode: $gm) {
+      id name kappaRequired lightkeeperRequired factionName minPlayerLevel wikiLink
+      trader { name }
+      taskRequirements { task { id } status }
+      objectives {
+        id type optional
+        ... on TaskObjectiveItem { count foundInRaid items { id name shortName iconLink } }
       }
     }
-  }
-  hideoutStations(lang: en, gameMode: $gm) {
-    id name imageLink
-    levels {
-      level constructionTime
-      itemRequirements { count item { id name shortName iconLink } }
-      stationLevelRequirements { level station { id name } }
-      traderRequirements { requirementType compareMethod value trader { name } }
-      skillRequirements { name level }
+  }`,
+  `query Tasks($gm: GameMode) {
+    tasks(gameMode: $gm) {
+      id name kappaRequired factionName minPlayerLevel
+      trader { name }
+      taskRequirements { task { id } }
+      objectives {
+        type optional
+        ... on TaskObjectiveItem { count foundInRaid items { id name shortName iconLink } }
+      }
     }
-  }
-}`;
+  }`,
+  `{
+    tasks {
+      id name kappaRequired factionName minPlayerLevel
+      trader { name }
+      taskRequirements { task { id } }
+      objectives {
+        type optional
+        ... on TaskObjectiveItem { count foundInRaid items { id name shortName iconLink } }
+      }
+    }
+  }`,
+];
+
+const HIDEOUT_QUERIES = [
+  `query Hideout($gm: GameMode) {
+    hideoutStations(lang: en, gameMode: $gm) {
+      id name imageLink
+      levels {
+        level constructionTime
+        itemRequirements { count item { id name shortName iconLink } }
+        stationLevelRequirements { level station { id name } }
+        traderRequirements { requirementType compareMethod value trader { name } }
+        skillRequirements { name level }
+      }
+    }
+  }`,
+  `query Hideout($gm: GameMode) {
+    hideoutStations(gameMode: $gm) {
+      id name imageLink
+      levels { level itemRequirements { count item { id name shortName iconLink } } }
+    }
+  }`,
+  `{
+    hideoutStations {
+      id name
+      levels { level itemRequirements { count item { id name shortName iconLink } } }
+    }
+  }`,
+];
 
 const HOTKEYS = {
   toggle: 'CommandOrControl+Shift+K',
@@ -74,23 +116,33 @@ function isValidGameData(data) {
   return !!data && Array.isArray(data.tasks) && Array.isArray(data.hideoutStations) && data.tasks.length > 0;
 }
 
-// Keeps the last raw answer from tarkov.dev on disk, so a failed load can be diagnosed.
-function saveApiDebug(status, body) {
+function clearApiDebug() {
   try {
-    fs.mkdirSync(dataDir(), { recursive: true });
-    fs.writeFileSync(file('last-api-response.txt'), `HTTP ${status} at ${new Date().toISOString()}\n\n${String(body).slice(0, 20000)}`);
+    fs.rmSync(file('last-api-response.txt'), { force: true });
   } catch {
     // diagnostics only
   }
 }
 
-async function fetchGameData(gameMode) {
+// Keeps the last raw answer from tarkov.dev on disk, so a failed load can be diagnosed.
+function saveApiDebug(status, query, body) {
+  try {
+    fs.mkdirSync(dataDir(), { recursive: true });
+    const name = (query.match(/(tasks|hideoutStations)/) || [])[1] || 'request';
+    const variant = query.includes('lang:') ? 'detailed' : query.includes('$gm') ? 'slim' : 'slim, PvP only';
+    fs.appendFileSync(file('last-api-response.txt'), `HTTP ${status} at ${new Date().toISOString()} for ${name} (${variant})\n${String(body).slice(0, 3000)}\n\n`);
+  } catch {
+    // diagnostics only
+  }
+}
+
+async function postQuery(query, gameMode) {
   let res;
   try {
     res = await fetch(API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'tarkov-keep-overlay' },
-      body: JSON.stringify({ query: QUERY, variables: { gm: gameMode } }),
+      body: JSON.stringify(query.includes('$gm') ? { query, variables: { gm: gameMode } } : { query }),
       signal: AbortSignal.timeout(45000),
     });
   } catch (err) {
@@ -98,30 +150,60 @@ async function fetchGameData(gameMode) {
     throw new Error(`could not reach tarkov.dev (${why})`);
   }
   const body = await res.text();
-  saveApiDebug(res.status, body);
-  if (!res.ok) {
-    // Pass on the server's own explanation, which is usually in the body.
-    let why = '';
-    try {
-      const j = JSON.parse(body);
-      why = errorMessages(j).slice(0, 3).join('; ') || j.message || j.error || '';
-    } catch {
-      why = body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-    }
-    why = String(why).slice(0, 300);
-    throw new Error(`tarkov.dev answered HTTP ${res.status}${why ? ': ' + why : ''}`);
-  }
-  let json;
+  saveApiDebug(res.status, query, body);
+  let json = null;
   try {
     json = JSON.parse(body);
   } catch {
-    throw new Error('tarkov.dev sent something that is not game data (maybe a firewall or antivirus page)');
+    // handled below
   }
-  const errors = errorMessages(json);
-  if (!isValidGameData(json.data)) {
-    throw new Error(errors.length ? `tarkov.dev reported: ${errors.slice(0, 3).join('; ')}` : 'tarkov.dev sent an empty answer');
+  if (!res.ok) {
+    let why = json ? errorMessages(json).slice(0, 3).join('; ') || json.message || json.error || '' : body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    why = String(why).slice(0, 300);
+    throw new Error(`tarkov.dev answered HTTP ${res.status}${why ? ': ' + why : ''}`);
   }
-  return { data: json.data, warning: errors.length ? `tarkov.dev reported ${errors.length} problem(s) with some entries; most data loaded` : null };
+  if (!json) throw new Error('tarkov.dev sent something that is not game data (maybe a firewall or antivirus page)');
+  return { data: json.data || {}, errors: errorMessages(json) };
+}
+
+// Tries each version of a request in turn until one returns a usable list.
+// Variants without a game mode are only used for PvP, since they return PvP data.
+async function fetchList(field, queries, gameMode) {
+  let lastError = null;
+  for (const query of queries) {
+    if (gameMode !== 'regular' && !query.includes('$gm')) continue;
+    try {
+      const { data, errors } = await postQuery(query, gameMode);
+      const list = data[field];
+      if (Array.isArray(list) && list.length) {
+        return { list: list.filter(Boolean), problems: errors.length, slim: query !== queries[0] };
+      }
+      lastError = new Error(errors.length ? `tarkov.dev reported: ${errors.slice(0, 3).join('; ')}` : 'tarkov.dev sent an empty answer');
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
+async function fetchGameData(gameMode) {
+  const [tasks, hideout] = await Promise.allSettled([
+    fetchList('tasks', TASK_QUERIES, gameMode),
+    fetchList('hideoutStations', HIDEOUT_QUERIES, gameMode),
+  ]);
+  if (tasks.status === 'rejected') throw tasks.reason; // nothing useful without quests
+
+  const notes = [];
+  if (hideout.status === 'rejected') notes.push(`hideout data didn't load (${hideout.reason.message}), only quests are counted`);
+  else if (hideout.value.slim) notes.push('hideout loaded without build times and non-item requirements');
+  if (tasks.value.slim) notes.push('quests loaded in a simpler form');
+  const problems = tasks.value.problems + (hideout.status === 'fulfilled' ? hideout.value.problems : 0);
+  if (problems) notes.push(`tarkov.dev reported ${problems} problem(s) with some entries`);
+
+  return {
+    data: { tasks: tasks.value.list, hideoutStations: hideout.status === 'fulfilled' ? hideout.value.list : [] },
+    warning: notes.length ? 'Note: ' + notes.join('; ') : null,
+  };
 }
 
 async function getGameData(gameMode, force) {
@@ -134,11 +216,13 @@ async function getGameData(gameMode, force) {
   const cacheName = `cache-${mode}.json`;
   const cached = readJson(cacheName, null);
   const usable = cached && isValidGameData(cached.data);
-  const fresh = usable && cached.version === CACHE_VERSION && Date.now() - cached.fetchedAt < CACHE_MAX_AGE_MS;
+  const maxAge = cached && cached.partial ? PARTIAL_CACHE_MAX_AGE_MS : CACHE_MAX_AGE_MS;
+  const fresh = usable && cached.version === CACHE_VERSION && Date.now() - cached.fetchedAt < maxAge;
   if (cached && fresh && !force) return { ...cached, source: 'cache' };
   try {
+    clearApiDebug();
     const { data, warning } = await fetchGameData(mode);
-    const record = { version: CACHE_VERSION, fetchedAt: Date.now(), gameMode: mode, data };
+    const record = { version: CACHE_VERSION, fetchedAt: Date.now(), gameMode: mode, data, partial: !!warning, warning };
     writeJson(cacheName, record);
     return { ...record, source: 'network', warning };
   } catch (err) {

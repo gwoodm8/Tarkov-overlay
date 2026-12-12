@@ -275,6 +275,7 @@ function stationMax(s) {
 }
 
 function formatDuration(sec) {
+  if (sec == null) return '';
   if (!sec) return 'Instant';
   const h = Math.floor(sec / 3600);
   const m = Math.round((sec % 3600) / 60);
@@ -340,7 +341,7 @@ function stationPanel(s) {
     panel.append(
       el('div', { class: 'panel-head' },
         el('b', { text: built === 0 ? `Build ${s.name}` : `Upgrade to level ${next.level}` }),
-        el('span', { class: 'muted small', text: '⏱ ' + formatDuration(next.constructionTime) })),
+        el('span', { class: 'muted small', text: next.constructionTime == null ? '' : '⏱ ' + formatDuration(next.constructionTime) })),
       requirementList(next),
       el('button', { class: 'upgrade-btn', text: built === 0 ? 'Build' : `Upgrade to level ${next.level}`, onclick: () => setLevel(built + 1) }));
   } else {
@@ -351,7 +352,7 @@ function stationPanel(s) {
     panel.append(el('details', { class: 'later' },
       el('summary', { text: `Later levels (${later.map((l) => l.level).join(', ')})` }),
       later.map((l) => el('div', { class: 'later-level' },
-        el('div', { class: 'panel-head' }, el('b', { text: `Level ${l.level}` }), el('span', { class: 'muted small', text: '⏱ ' + formatDuration(l.constructionTime) })),
+        el('div', { class: 'panel-head' }, el('b', { text: `Level ${l.level}` }), el('span', { class: 'muted small', text: l.constructionTime == null ? '' : '⏱ ' + formatDuration(l.constructionTime) })),
         requirementList(l)))));
   }
   if (built > 0) {
@@ -373,6 +374,11 @@ function renderHideout() {
   box.replaceChildren();
   if (!gameData) return;
   const stations = gameData.hideoutStations.slice().sort((a, b) => a.name.localeCompare(b.name));
+  if (!stations.length) {
+    box.append(el('div', { class: 'verdict', text: "Hideout data didn't load this time. Settings → Refresh game data to try again." }));
+    $('#hideout-summary').textContent = '';
+    return;
+  }
   let maxed = 0;
   for (const s of stations) {
     const built = progress.hideout[s.id] || 0;
@@ -510,7 +516,7 @@ async function loadData(force) {
     dataError = null;
     retryCount = 0;
     const when = new Date(res.fetchedAt).toLocaleString();
-    setStatus(res.warning ? `${res.warning} (data from ${when})` : '', !!res.warning);
+    setStatus(res.warning ? `${res.warning} (data from ${when})` : '', !!res.warning && !res.warning.startsWith('Note:'));
     renderDataInfo(res);
     recompute();
     renderQuests();
