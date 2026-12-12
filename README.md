@@ -34,6 +34,12 @@ The only time it looks at the game is the screen scan, and only when you press t
    ```
    The file appears in `dist/`.
 
+**If `npm start` says "Electron failed to install correctly"**: newer versions of npm don't run a package's setup step until you approve it, and Electron's setup step is what downloads Electron. Run this once in the project folder, then `npm start` again:
+```
+node node_modules/electron/install.js
+```
+(Or approve it permanently with `npm install-scripts approve electron`, then run `npm install` again. The vulnerability warnings npm prints come from the `.exe` build tool, not the overlay itself.)
+
 **Set Tarkov to *Borderless* (Settings → Graphics → Screen mode).** An overlay cannot draw over exclusive *Fullscreen* mode.
 
 ## Hotkeys
