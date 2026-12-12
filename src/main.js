@@ -91,7 +91,18 @@ async function fetchGameData(gameMode) {
   }
   const body = await res.text();
   saveApiDebug(res.status, body);
-  if (!res.ok) throw new Error(`tarkov.dev answered HTTP ${res.status}`);
+  if (!res.ok) {
+    // Pass on the server's own explanation, which is usually in the body.
+    let why = '';
+    try {
+      const j = JSON.parse(body);
+      why = (j.errors || []).map((e) => e.message).filter(Boolean).slice(0, 3).join('; ') || j.message || j.error || '';
+    } catch {
+      why = body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    why = String(why).slice(0, 300);
+    throw new Error(`tarkov.dev answered HTTP ${res.status}${why ? ': ' + why : ''}`);
+  }
   let json;
   try {
     json = JSON.parse(body);

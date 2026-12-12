@@ -509,7 +509,7 @@ async function loadData(force) {
     renderQuests();
     renderHideout();
   } catch (err) {
-    const msg = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    const msg = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '').replace(/\.+$/, '');
     dataError = msg;
     gameData = null;
     setStatus('Could not load game data: ' + msg + '. Settings → Refresh game data to try again.', true);
