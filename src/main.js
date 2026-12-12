@@ -62,6 +62,14 @@ function writeJson(name, value) {
   fs.writeFileSync(file(name), JSON.stringify(value));
 }
 
+// GraphQL errors are normally objects with a message, but tarkov.dev
+// sometimes sends plain strings (e.g. "GraphQL server unavailable").
+function errorMessages(json) {
+  return (Array.isArray(json && json.errors) ? json.errors : [])
+    .map((e) => (typeof e === 'string' ? e : e && e.message))
+    .filter(Boolean);
+}
+
 function isValidGameData(data) {
   return !!data && Array.isArray(data.tasks) && Array.isArray(data.hideoutStations) && data.tasks.length > 0;
 }
@@ -96,7 +104,7 @@ async function fetchGameData(gameMode) {
     let why = '';
     try {
       const j = JSON.parse(body);
-      why = (j.errors || []).map((e) => e.message).filter(Boolean).slice(0, 3).join('; ') || j.message || j.error || '';
+      why = errorMessages(j).slice(0, 3).join('; ') || j.message || j.error || '';
     } catch {
       why = body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     }
@@ -109,7 +117,7 @@ async function fetchGameData(gameMode) {
   } catch {
     throw new Error('tarkov.dev sent something that is not game data (maybe a firewall or antivirus page)');
   }
-  const errors = (json.errors || []).map((e) => e.message).filter(Boolean);
+  const errors = errorMessages(json);
   if (!isValidGameData(json.data)) {
     throw new Error(errors.length ? `tarkov.dev reported: ${errors.slice(0, 3).join('; ')}` : 'tarkov.dev sent an empty answer');
   }

@@ -475,6 +475,11 @@ function bindChrome() {
 
 // ---------- data ----------
 let dataError = null;
+// When loading fails with nothing saved to fall back on, try again on our own:
+// after 1, 2, 5, then every 10 minutes, so an outage at tarkov.dev fixes itself.
+const RETRY_MINUTES = [1, 2, 5, 10];
+let retryTimer = null;
+let retryCount = 0;
 
 function renderDataInfo(res) {
   const box = $('#data-info');
@@ -494,6 +499,7 @@ function showNoData() {
 }
 
 async function loadData(force) {
+  clearTimeout(retryTimer);
   setStatus(force ? 'Refreshing game data from tarkov.dev…' : 'Loading game data…');
   try {
     const res = await api.getData(progress.gameMode, force);
@@ -502,6 +508,7 @@ async function loadData(force) {
     }
     gameData = res.data;
     dataError = null;
+    retryCount = 0;
     const when = new Date(res.fetchedAt).toLocaleString();
     setStatus(res.warning ? `${res.warning} (data from ${when})` : '', !!res.warning);
     renderDataInfo(res);
@@ -512,7 +519,10 @@ async function loadData(force) {
     const msg = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '').replace(/\.+$/, '');
     dataError = msg;
     gameData = null;
-    setStatus('Could not load game data: ' + msg + '. Settings → Refresh game data to try again.', true);
+    const mins = RETRY_MINUTES[Math.min(retryCount, RETRY_MINUTES.length - 1)];
+    retryCount++;
+    retryTimer = setTimeout(() => loadData(false), mins * 60000);
+    setStatus(`Could not load game data: ${msg}. Trying again automatically in ${mins} minute${mins === 1 ? '' : 's'}.`, true);
     renderDataInfo(null);
     showNoData();
   }
