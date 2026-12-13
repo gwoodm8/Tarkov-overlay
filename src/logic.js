@@ -834,7 +834,70 @@
     };
   }
 
+
+  // ---------- search every item / traders that sell it ----------
+  // Items (from the price data) whose name or short name contains every word
+  // of the query, best matches first. `skipIds` leaves out items already shown.
+  function searchItems(items, query, skipIds, limit) {
+    const words = normalize(query).split(' ').filter(Boolean);
+    if (!words.length) return [];
+    const q = words.join(' ');
+    const scored = [];
+    for (const it of items || []) {
+      if (skipIds && skipIds.has(it.id)) continue;
+      const name = normalize(it.name);
+      const short = normalize(it.shortName);
+      const hay = name + ' ' + short;
+      if (!words.every((w) => hay.includes(w))) continue;
+      let score = 3;
+      if (short === q || name === q) score = 0;
+      else if (short.startsWith(q)) score = 1;
+      else if (name.startsWith(q)) score = 2;
+      scored.push({ it, score });
+    }
+    scored.sort((a, b) => a.score - b.score || a.it.name.length - b.it.name.length || a.it.name.localeCompare(b.it.name));
+    return scored.slice(0, limit || 8).map((x) => x.it);
+  }
+
+  // Traders selling an item, cheapest first (in roubles), each once per
+  // trader level (the data can list the same offer twice).
+  function sellerOffers(item) {
+    const seen = new Set();
+    return ((item && item.sellers) || [])
+      .filter((o) => o && o.name && o.price > 0)
+      .filter((o) => {
+        const k = `${o.name}|${o.level}|${o.price}|${o.currency}|${o.quest || ''}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
+      .sort((a, b) => (a.priceRUB || a.price) - (b.priceRUB || b.price) || a.level - b.level);
+  }
+
+  const CURRENCY_SIGN = { RUB: '₽', USD: '$', EUR: '€' };
+  function formatPrice(price, currency) {
+    const n = Math.round(Number(price) || 0).toLocaleString('en-US');
+    const c = currency || 'RUB';
+    if (c === 'RUB') return n + ' ₽';
+    return (CURRENCY_SIGN[c] || c + ' ') + n;
+  }
+
+  // ---------- versions ----------
+  // "v1.2.10" -> [1, 2, 10]; returns null for anything else.
+  function parseVersion(v) {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(v || '').trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  }
+  // 1 if a is newer than b, -1 if older, 0 if the same (or unreadable).
+  function compareVersions(a, b) {
+    const x = parseVersion(a);
+    const y = parseVersion(b);
+    if (!x || !y) return 0;
+    for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i] ? 1 : -1;
+    return 0;
+  }
+
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { searchItems, sellerOffers, formatPrice, parseVersion, compareVersions, MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });

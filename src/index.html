@@ -25,7 +25,8 @@
       <button data-tab="quests">Quests</button>
       <button data-tab="hideout">Hideout</button>
       <button data-tab="maps">Maps</button>
-      <button data-tab="settings">Settings</button>
+      <button data-tab="mods">Mods</button>
+      <button data-tab="settings" class="tab-icon" title="Settings" aria-label="Settings">⚙</button>
     </nav>
 
     <div id="status"></div>
@@ -82,6 +83,15 @@
         <div id="map-list" class="list"></div>
       </section>
 
+      <section id="tab-mods" class="tab">
+        <div class="mods-panel">
+          <div class="section-label">Weapon modding</div>
+          <p>Plan a weapon build: pick a gun, try attachments, and compare ergonomics, recoil and price before you buy anything.</p>
+          <a id="mods-link" class="big-link" href="https://tarkovkit.com/en/builds/weapon-modder" target="_blank" rel="noopener">Open Weapon Modder ↗</a>
+          <p class="muted small">Opens tarkovkit.com in your browser. It's a community website, not part of this app or the game.</p>
+        </div>
+      </section>
+
       <section id="tab-settings" class="tab">
         <div class="field">
           <label for="set-mode">Game mode</label>
@@ -118,7 +128,13 @@
             <option value="left">Left</option>
             <option value="center">Centre</option>
             <option value="right">Right</option>
+            <option value="custom" disabled>Where you dragged it</option>
           </select>
+        </div>
+        <p class="muted small">Or drag the title strip at the top of this panel left or right to put the bar anywhere along the top of the screen.</p>
+        <div class="update-box">
+          <div class="update-head"><span>Version <b id="app-version">…</b></span><button id="btn-updates">Check for updates</button></div>
+          <div id="update-result" class="small"></div>
         </div>
         <div class="hotkey-box">
           <div class="hotkey-head"><b>Hotkeys</b><button id="btn-hotkeys-reset" class="small-btn">Reset to default</button></div>

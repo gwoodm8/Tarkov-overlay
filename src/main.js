@@ -11,7 +11,7 @@ const fs = require('fs');
 const API_URL = process.env.TKO_API_URL || 'https://api.tarkov.dev/graphql'; // override for testing
 const CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000; // refresh game data every 6 hours
 const PARTIAL_CACHE_MAX_AGE_MS = 30 * 60 * 1000; // sooner when only part of it loaded
-const CACHE_VERSION = 4; // bump when the queries change so old caches are refetched
+const CACHE_VERSION = 5; // bump when the queries change so old caches are refetched
 
 // The data is fetched as two separate requests, each with a detailed version
 // and slimmer fallbacks. tarkov.dev answers any request its main server can't
@@ -59,6 +59,7 @@ const PRICE_QUERY = `query Prices($gm: GameMode) {
   items(lang: en, gameMode: $gm) {
     id name shortName iconLink basePrice lastLowPrice avg24hPrice types
     sellFor { priceRUB vendor { name normalizedName } }
+    buyFor { price currency priceRUB vendor { name normalizedName ... on TraderOffer { minTraderLevel taskUnlock { name } } } }
   }
   fleaMarket(gameMode: $gm) { enabled minPlayerLevel sellOfferFeeRate sellRequirementFeeRate }
 }`;
@@ -79,6 +80,16 @@ async function fetchPricesFromApi(gameMode) {
     traders: (it.sellFor || [])
       .filter((o) => o && o.vendor && o.vendor.normalizedName !== 'flea-market' && o.priceRUB > 0)
       .map((o) => ({ name: o.vendor.name, price: o.priceRUB })),
+    sellers: (it.buyFor || [])
+      .filter((o) => o && o.vendor && o.vendor.normalizedName !== 'flea-market' && o.price > 0)
+      .map((o) => ({
+        name: o.vendor.name,
+        level: o.vendor.minTraderLevel || 1,
+        price: o.price,
+        currency: o.currency || 'RUB',
+        priceRUB: o.priceRUB || o.price,
+        quest: (o.vendor.taskUnlock && o.vendor.taskUnlock.name) || null,
+      })),
   }));
   const f = data.fleaMarket || {};
   return { items, flea: { enabled: f.enabled !== false, minPlayerLevel: f.minPlayerLevel || 15, sellOfferFeeRate: f.sellOfferFeeRate || 0.03, sellRequirementFeeRate: f.sellRequirementFeeRate || 0.03 } };
@@ -345,7 +356,11 @@ function panelBounds() {
   const width = Math.min(Math.max(settings.width || 420, 320), d.width - 40);
   const height = Math.min(Math.max(settings.height || 640, 240), d.height - 40);
   const pos = settings.dock || 'center';
-  const x = pos === 'left' ? d.x + 20 : pos === 'right' ? d.x + d.width - width - 20 : d.x + Math.round((d.width - width) / 2);
+  let x;
+  if (pos === 'custom' && Number.isFinite(settings.dockX)) x = d.x + Math.min(Math.max(Math.round(settings.dockX), 0), d.width - width);
+  else if (pos === 'left') x = d.x + 20;
+  else if (pos === 'right') x = d.x + d.width - width - 20;
+  else x = d.x + Math.round((d.width - width) / 2);
   return { x, y: d.y, width, height };
 }
 
@@ -661,6 +676,69 @@ async function runScan() {
   }
 }
 
+// ---------- dragging the bar along the top edge ----------
+// The renderer reports when the title strip is grabbed and released; the
+// window follows the mouse horizontally only, and stays on the top edge.
+let drag = null;
+function dragStart() {
+  if (!win || !dock.open) return;
+  drag = { mouseX: screen.getCursorScreenPoint().x, winX: win.getBounds().x };
+  if (dock.mode === 'hover') dock.mode = 'pinned';
+}
+function dragMove() {
+  if (!drag || !win) return;
+  const d = dockDisplay().bounds;
+  const b = win.getBounds();
+  const x = Math.min(Math.max(drag.winX + screen.getCursorScreenPoint().x - drag.mouseX, d.x), d.x + d.width - b.width);
+  if (x !== b.x) win.setBounds({ x, y: d.y, width: b.width, height: b.height });
+}
+function dragEnd() {
+  if (!drag || !win) return;
+  dragMove();
+  drag = null;
+  const x = win.getBounds().x - dockDisplay().bounds.x;
+  writeJson('window.json', { ...windowSettings(), dock: 'custom', dockX: x });
+  win.webContents.send('dock-position', 'custom');
+}
+
+// ---------- updates ----------
+// Looks at the latest GitHub Release of the repository named in package.json
+// ("updates.github"). A private repository can't be read without signing in,
+// so then the answer is "can't check" with a link to the Releases page.
+const pkg = require('../package.json');
+const UPDATE_REPO = (pkg.updates && pkg.updates.github) || '';
+
+async function checkForUpdates() {
+  const current = app.getVersion();
+  if (!UPDATE_REPO) return { status: 'error', current, message: 'No update source is set up.' };
+  const pageUrl = `https://github.com/${UPDATE_REPO}/releases`;
+  let res;
+  try {
+    res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'tarkov-keep-overlay-update-check' },
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (err) {
+    return { status: 'error', current, pageUrl, message: `Couldn't reach GitHub (${err.message}).` };
+  }
+  if (res.status === 404) return { status: 'private', current, pageUrl };
+  if (!res.ok) return { status: 'error', current, pageUrl, message: `GitHub answered HTTP ${res.status}.` };
+  const rel = await res.json();
+  const latest = String(rel.tag_name || '').replace(/^v/, '');
+  if (!KeepLogic.parseVersion(latest)) return { status: 'error', current, pageUrl, message: 'The latest release has no version number.' };
+  if (KeepLogic.compareVersions(latest, current) <= 0) return { status: 'current', current, latest, pageUrl };
+  const assets = Array.isArray(rel.assets) ? rel.assets : [];
+  const setup = assets.find((a) => /setup.*\.exe$/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name));
+  return {
+    status: 'available',
+    current,
+    latest,
+    pageUrl: /^https:\/\/github\.com\//.test(rel.html_url || '') ? rel.html_url : pageUrl,
+    downloadUrl: setup && /^https:\/\//.test(setup.browser_download_url || '') ? setup.browser_download_url : null,
+    downloadName: setup ? setup.name : null,
+  };
+}
+
 ipcMain.handle('get-data', (_e, gameMode, force) => getGameData(gameMode, force));
 ipcMain.handle('get-progress', () => readJson('progress.json', null));
 ipcMain.handle('save-progress', (_e, progress) => writeJson('progress.json', progress));
@@ -668,9 +746,17 @@ ipcMain.handle('get-hotkeys', () => hotkeyInfo());
 ipcMain.handle('set-hotkey', (_e, action, accelerator) => setHotkey(String(action), String(accelerator)));
 ipcMain.handle('reset-hotkeys', () => resetHotkeys());
 ipcMain.handle('hotkey-capture', (_e, on) => setHotkeyCapture(!!on));
+ipcMain.on('drag-start', () => dragStart());
+ipcMain.on('drag-move', () => dragMove());
+ipcMain.on('drag-end', () => dragEnd());
+ipcMain.handle('get-version', () => app.getVersion());
+ipcMain.handle('check-updates', () => checkForUpdates());
+ipcMain.handle('open-url', (_e, url) => {
+  if (/^https:\/\/(github\.com|tarkov\.dev|tarkovkit\.com|escapefromtarkov\.fandom\.com)\//.test(String(url))) shell.openExternal(String(url));
+});
 ipcMain.handle('get-dock', () => ({ open: dock.open, position: windowSettings().dock || 'center' }));
 ipcMain.handle('set-dock-position', (_e, pos) => {
-  const v = ['left', 'center', 'right'].includes(pos) ? pos : 'center';
+  const v = ['left', 'center', 'right'].includes(pos) ? pos : 'center'; // choosing a preset replaces a dragged position
   writeJson('window.json', { ...windowSettings(), dock: v });
   placeWindow();
   return v;

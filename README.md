@@ -5,14 +5,15 @@ It lists every item you still need for your unfinished quests and hideout upgrad
 
 ## What it does
 
-- **Search**: type part of an item's name (`gas an`, `salewa`, `bolts`) and see how many to keep, which quests and hideout levels need them, and whether they must be **Found in Raid (FIR)**. If nothing needs the item, it says it is safe to sell.
+- **Search**: type part of an item's name (`gas an`, `salewa`, `bolts`) and see how many to keep, which quests and hideout levels need them, and whether they must be **Found in Raid (FIR)**. If nothing needs the item, it says it is safe to sell. Every result also shows **who sells it**: each trader with the loyalty level (LL) needed, the price, and the quest that unlocks the offer if there is one, plus the flea market price.
 - **Keep list**: every item you still need, with totals. Sort by count, filter to FIR only.
 - **Quests**: click a quest to open a drop-down with every item it takes from your stash (Found in Raid marked, category hand-ins as one "Any ..." row, still needed or handed in, and how many you need across everything) and a link to its page on the Escape from Tarkov wiki, which opens in your browser. Tick quests you have finished. **Shift-click** a quest to tick every quest before it in its chain too, so you can catch up fast.
 - **Screen scan**: open the in-game Tasks screen and press `Ctrl+Shift+S`. The overlay reads your active quests off the screen and ticks every quest that had to be finished before them (see below).
 - **Price check**: hover an item in game until its name pops up next to the mouse and press `Ctrl+Shift+P`. The overlay tells you whether to keep it (and for what), its flea market price and fee, what each trader pays, and the best place to sell. Works on rows in the overlay too: point at one and press the same hotkey.
 - **Hideout**: a bunker-style grid of every module with its level. Tap a module to open a drop-down of everything the next upgrade needs (items, other modules, trader and skill levels, build time). Press the green **Upgrade** button once you've built it in game. If other modules have to be built first, the button says so (for example "Build (+3 modules)") and shows the whole chain in build order, raising each module only to the lowest level needed, with the total items, money and build time, before you confirm. One **Undo** reverses the whole batch. The overlay can't see your stash, so it lists what's needed rather than what's missing.
 - **Maps**: every map, with a link to its interactive map on tarkov.dev (extracts, spawns, loot, keys) and its wiki page. Links open in your browser.
-- **Settings**: PvP or PvE data, BEAR or USEC (hides the other faction's quests), Kappa-only mode, optional objectives, window opacity.
+- **Mods**: a button that opens the Weapon Modder on tarkovkit.com in your browser, to plan weapon builds.
+- **Settings** (the ⚙ tab): PvP or PvE data, BEAR or USEC (hides the other faction's quests), Kappa-only mode, optional objectives, window opacity.
 
 Quest and hideout data comes from the community [tarkov.dev](https://tarkov.dev) API and refreshes every 6 hours (or on demand). Your progress is saved on your computer.
 
@@ -36,6 +37,12 @@ The only times it looks at the game are the screen scan and the price check, and
 - **Uninstalling:** Windows Settings → Apps → Installed apps → Tarkov Keep Overlay → Uninstall. This also removes your ticks and settings (`%APPDATA%\Tarkov Keep Overlay`), so installing again starts clear.
 - **No install at all:** the Release also has `Tarkov-Keep-Overlay-Portable-<version>.exe`, which runs straight away from any folder (it starts a few seconds slower, as it unpacks itself each time).
 
+## Updates
+
+**⚙ Settings** shows the version you have. **Check for updates** looks at the latest Release on GitHub; if there's a newer one, **Download the installer** gets it, and running it installs over your current version and keeps your progress.
+
+While the GitHub repository is private, the app can't see the Releases (GitHub only shows them to people who are signed in), so the button says so and opens the Releases page in your browser instead. The repository it checks is set in `package.json` under `"updates"`.
+
 ## Running from source
 
 1. Install [Node.js](https://nodejs.org) (the LTS version).
@@ -50,7 +57,7 @@ The overlay lives in a thin gold bar at the top edge of your screen. While it's 
 - **Open it**: rest your mouse on the bar for a moment, or press `Ctrl+Shift+K`. The panel slides down.
 - **Close it**: press **▲ Collapse** at the bottom of the panel, the ▴ button at the top, or `Ctrl+Shift+K` again.
 - If you opened it with the mouse, it tucks itself away when you move the mouse off it. If you clicked into it, it tucks away when you click back into the game. If you opened it with a hotkey (or a scan or price check opened it), it stays open until you close it.
-- Move the bar to the left, centre or right of the screen in **Settings → Top bar position**. It sits on your main monitor.
+- **Move the bar**: open the panel and drag its title strip ("KEEP OR SELL?") left or right. The bar stays where you leave it, also after a restart. **Settings → Top bar position** puts it back at the left, centre or right. It sits on your main monitor.
 
 ## Hotkeys
 

@@ -151,14 +151,15 @@ async function fetchFromJson(gameMode, onDebug) {
   const itemObjectives = tasks.flatMap((t) => t.objectives).filter((o) => o.items && o.items.length);
   const namedItems = itemObjectives.filter((o) => !looksLikeKey(o.items[0].name)).length;
   if (!itemObjectives.length || namedItems < itemObjectives.length / 2) throw new Error('json.tarkov.dev item names could not be read');
-  return { tasks, hideoutStations, ...priceData(itemsData, traders) };
+  return { tasks, hideoutStations, ...priceData(itemsData, traders, tasks) };
 }
 
 // Prices for every item, for the price check. Kept small: only what the
 // price check uses. Any problem here leaves prices out rather than failing.
-function priceData(itemsData, traders) {
+function priceData(itemsData, traders, tasks) {
   try {
     const raw = (itemsData && itemsData.items) || {};
+    const taskName = Object.fromEntries((tasks || []).map((t) => [t.id, t.name]));
     const items = values(raw)
       .filter((it) => it && it.id && typeof it.name === 'string' && !/^[0-9a-f]{24}\b/.test(it.name))
       .map((it) => ({
@@ -173,6 +174,17 @@ function priceData(itemsData, traders) {
         traders: (it.sellToTrader || [])
           .map((o) => ({ name: (traders[idOf(o.trader)] && traders[idOf(o.trader)].name) || '', price: o.priceRUB || o.price || 0 }))
           .filter((t) => t.name && t.price > 0),
+        // Traders that sell it: loyalty level, price, and the quest that unlocks it.
+        sellers: (it.buyFromTrader || [])
+          .map((o) => ({
+            name: (traders[idOf(o.trader)] && traders[idOf(o.trader)].name) || '',
+            level: o.minTraderLevel || 1,
+            price: o.price || 0,
+            currency: o.currency || 'RUB',
+            priceRUB: o.priceRUB || o.price || 0,
+            quest: (o.taskUnlock && (taskName[idOf(o.taskUnlock)] || null)) || null,
+          }))
+          .filter((s) => s.name && s.price > 0),
       }));
     const f = (itemsData && itemsData.fleaMarket) || {};
     const flea = {

@@ -518,3 +518,69 @@ input[type=range] { accent-color: var(--tab-on); }
 .map-link:hover { border-color: var(--line-hi); color: var(--bright); }
 .map-link.primary { color: #121415; background: linear-gradient(#e1e3df, #b7bab6); border-color: var(--tab-on); font-weight: 700; }
 .map-link.primary:hover { background: linear-gradient(#f0f1ed, #c6c9c5); }
+
+/* Drag the title strip to move the bar */
+#titlebar { cursor: ew-resize; }
+#titlebar button { cursor: pointer; }
+#titlebar.dragging { background: linear-gradient(#2a2e31, #1a1d1f); }
+
+/* A section label strip used outside the quests list */
+.section-label {
+  position: relative;
+  color: var(--bright);
+  font-weight: 700;
+  font-size: 13px;
+  text-transform: uppercase;
+  background: linear-gradient(#34383a, var(--head));
+  padding: 2px 20px 2px 6px;
+  margin-top: 4px;
+}
+.section-label::after { content: '›'; position: absolute; right: 6px; top: -1px; font-size: 16px; color: var(--text); }
+
+/* "Sold by" in search results */
+.sold-by { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line-soft); }
+.sold-head { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 2px; }
+.sold-by ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.sold-by li { display: flex; align-items: baseline; gap: 6px; font-size: 12px; }
+.sold-by .who { width: 82px; flex: none; color: var(--bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sold-by .ll { flex: none; font-size: 10px; font-weight: 700; padding: 0 4px; color: #121415; background: var(--tab-on); }
+.sold-by li.flea .ll { background: #6f7476; color: var(--bright); }
+.sold-by .cond { flex: 1; min-width: 0; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sold-by .n { flex: none; font-weight: 700; }
+.sold-by p { margin: 0; }
+.item.other { border-left-color: var(--sell); }
+.item-count.sell { color: var(--sell); font-size: 12px; letter-spacing: 0.04em; }
+
+/* Mods tab */
+.mods-panel { display: flex; flex-direction: column; gap: 10px; }
+.mods-panel p { margin: 0; }
+.big-link {
+  display: block;
+  text-align: center;
+  padding: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: #121415;
+  background: linear-gradient(#e1e3df, #b7bab6);
+  border: 1px solid var(--tab-on);
+  box-shadow: 0 2px 0 #000;
+}
+.big-link:hover { background: linear-gradient(#f0f1ed, #c6c9c5); }
+.big-link:active { transform: translateY(1px); box-shadow: 0 1px 0 #000; }
+
+/* Version and updates */
+.update-box { border: 1px solid var(--line); background: rgba(0, 0, 0, 0.25); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.update-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.update-head b { color: var(--bright); }
+#update-result p { margin: 4px 0; }
+#update-result:empty { display: none; }
+.update-actions { display: flex; gap: 6px; margin-top: 6px; }
+.update-actions .upgrade-btn { flex: 1; padding: 6px; }
+.ok-text { color: var(--keep); }
+
+/* Settings is a small gear tab so seven tabs fit */
+#tabs button.tab-icon { flex: 0 0 auto; padding-left: 9px; padding-right: 9px; font-size: 15px; line-height: 1; }
+#tabs button.tab-icon.active { padding-right: 16px; }

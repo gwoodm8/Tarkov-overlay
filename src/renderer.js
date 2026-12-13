@@ -81,7 +81,46 @@ function itemCard(rec) {
         rec.firTotal ? el('small', { text: `${rec.firTotal} found in raid` }) : null,
         rec.altTotal && !rec.group ? el('small', { text: `+${rec.altTotal} if picked over alternatives` }) : null)),
     el('ul', { class: 'entries' }, entries),
-    rec.group ? memberList(rec) : null);
+    rec.group ? memberList(rec) : soldBy(rec.item.id));
+}
+
+// Which traders sell an item: trader, loyalty level, price, and the quest that
+// unlocks the offer; then the flea market price. Nothing if prices didn't load.
+function soldBy(itemId) {
+  const p = priceFor(itemId);
+  if (!p) return null;
+  const offers = KeepLogic.sellerOffers(p);
+  const box = el('div', { class: 'sold-by' }, el('div', { class: 'sold-head', text: 'Sold by' }));
+  const list = el('ul');
+  for (const o of offers) {
+    list.append(el('li', null,
+      el('span', { class: 'who', text: o.name }),
+      el('span', { class: 'll', text: 'LL' + o.level, title: `Loyalty level ${o.level}` }),
+      el('span', { class: 'cond muted', text: o.quest ? `after ${o.quest}` : '' }),
+      el('span', { class: 'n', text: KeepLogic.formatPrice(o.price, o.currency) })));
+  }
+  const flea = gameData.flea || {};
+  if (p.lastLowPrice > 0 && !p.noFlea && flea.enabled !== false) {
+    list.append(el('li', { class: 'flea' },
+      el('span', { class: 'who', text: 'Flea market' }),
+      el('span', { class: 'll', text: 'Lv' + (flea.minPlayerLevel || 15), title: `Needs player level ${flea.minPlayerLevel || 15}` }),
+      el('span', { class: 'cond muted', text: p.avg24hPrice ? `24h avg ${KeepLogic.formatPrice(p.avg24hPrice)}` : '' }),
+      el('span', { class: 'n', text: '~' + KeepLogic.formatPrice(p.lastLowPrice) })));
+  }
+  if (!list.children.length) {
+    box.append(el('p', { class: 'muted small', text: p.noFlea ? 'No trader sells this and it is banned on the flea market. Find it in raid or barter for it.' : 'No trader sells this right now. Find it in raid or barter for it.' }));
+  } else box.append(list);
+  return box;
+}
+
+// A search result for an item nothing needs: who sells it, and that it's safe to sell.
+function otherItemCard(item) {
+  return el('div', { class: 'item other', 'data-item-id': item.id },
+    el('div', { class: 'item-head' },
+      icon(item),
+      el('div', { class: 'item-name' }, el('b', { text: item.name }), el('span', { text: item.shortName || '' })),
+      el('div', { class: 'item-count sell', text: 'NOT NEEDED' })),
+    soldBy(item.id));
 }
 
 // ---------- search tab ----------
@@ -97,9 +136,14 @@ function renderSearch() {
   const hits = KeepLogic.searchNeeds(needs, q).slice(0, 25);
   if (!hits.length) {
     box.append(el('div', { class: 'verdict', text: `Nothing matching "${q.trim()}" is needed for your remaining quests or hideout. Safe to sell.` }));
-    return;
+  } else box.append(...hits.map(itemCard));
+  // Other matching items, so you can still see who sells them.
+  const shown = new Set(hits.flatMap((r) => (r.group ? r.members.map((m) => m.id) : [r.item.id])));
+  const others = KeepLogic.searchItems(priceEntries(), q, shown, hits.length ? 4 : 8);
+  if (others.length) {
+    box.append(el('div', { class: 'section-label', text: hits.length ? 'Other matching items' : 'Matching items' }));
+    box.append(...others.map(otherItemCard));
   }
-  box.append(...hits.map(itemCard));
 }
 
 // ---------- keep list tab ----------
@@ -204,7 +248,7 @@ function priceCard(item, others) {
 
   // Sell where?
   if (!priceEntries().length) {
-    card.append(el('p', { class: 'muted small', text: "Prices didn't load this time, so there's no sell advice. Settings → Refresh game data to try again." }));
+    card.append(el('p', { class: 'muted small', text: "Prices didn't load this time, so there's no sell advice. the ⚙ Settings tab → Refresh game data to try again." }));
   } else if (!p) {
     card.append(el('p', { class: 'muted small', text: 'No price data for this item.' }));
   } else {
@@ -677,7 +721,7 @@ function renderHideout() {
   if (!gameData) return;
   const stations = gameData.hideoutStations.slice().sort((a, b) => a.name.localeCompare(b.name));
   if (!stations.length) {
-    box.append(el('div', { class: 'verdict', text: "Hideout data didn't load this time. Settings → Refresh game data to try again." }));
+    box.append(el('div', { class: 'verdict', text: "Hideout data didn't load this time. the ⚙ Settings tab → Refresh game data to try again." }));
     $('#hideout-summary').textContent = '';
     return;
   }
@@ -773,6 +817,77 @@ function switchTab(name) {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name));
   if (name === 'search') $('#search').focus();
+}
+
+// Drag the title strip left or right to move the bar along the top edge.
+function bindDrag() {
+  const bar = $('#titlebar');
+  let dragging = false;
+  let frame = 0;
+  bar.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    dragging = true;
+    bar.setPointerCapture(e.pointerId);
+    bar.classList.add('dragging');
+    api.dragStart();
+  });
+  bar.addEventListener('pointermove', () => {
+    if (!dragging || frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; api.dragMove(); });
+  });
+  const stop = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    bar.classList.remove('dragging');
+    if (e.pointerId >= 0 && bar.hasPointerCapture(e.pointerId)) bar.releasePointerCapture(e.pointerId);
+    api.dragEnd();
+  };
+  bar.addEventListener('pointerup', stop);
+  bar.addEventListener('pointercancel', stop);
+  bar.addEventListener('lostpointercapture', stop);
+  window.addEventListener('blur', () => stop({ pointerId: -1 }));
+  api.onDockPosition((pos) => { $('#set-dock').value = pos; });
+}
+
+// ---------- version and updates ----------
+async function bindUpdates() {
+  $('#app-version').textContent = await api.getVersion();
+  const out = $('#update-result');
+  const openBtn = (text, url, cls) => el('button', { class: cls || '', text, onclick: () => api.openUrl(url) });
+  $('#btn-updates').addEventListener('click', async () => {
+    const btn = $('#btn-updates');
+    btn.disabled = true;
+    out.className = 'small muted';
+    out.textContent = 'Checking…';
+    let r;
+    try {
+      r = await api.checkUpdates();
+    } catch (err) {
+      r = { status: 'error', message: String(err.message || err) };
+    }
+    btn.disabled = false;
+    if (r.status === 'current') {
+      out.className = 'small ok-text';
+      out.replaceChildren(`You have the latest version (${r.current}).`);
+    } else if (r.status === 'available') {
+      out.className = 'small update-available';
+      out.replaceChildren(
+        el('div', null, el('b', { text: `Version ${r.latest} is available` }), ` (you have ${r.current}).`),
+        el('div', { class: 'update-actions' },
+          r.downloadUrl ? openBtn('Download the installer', r.downloadUrl, 'upgrade-btn') : null,
+          openBtn('See what\'s new', r.pageUrl)),
+        el('p', { class: 'muted', text: 'Run the downloaded Setup file: it installs over this version and keeps your progress. Close this app first if it asks.' }));
+    } else if (r.status === 'private') {
+      out.className = 'small';
+      out.replaceChildren(
+        el('p', { text: "Couldn't check automatically: the app's releases are private on GitHub, so only someone signed in can see them." }),
+        r.pageUrl ? openBtn('Open the Releases page', r.pageUrl) : null,
+        el('p', { class: 'muted', text: `You have version ${r.current}. If the Releases page shows a higher number, download that Setup file and run it.` }));
+    } else {
+      out.className = 'small error-text';
+      out.replaceChildren(`Couldn't check for updates. ${r.message || ''}`, r.pageUrl ? el('div', null, openBtn('Open the Releases page', r.pageUrl)) : '');
+    }
+  });
 }
 
 function bindChrome() {
@@ -938,7 +1053,7 @@ function renderDataInfo(res) {
 }
 
 function showNoData() {
-  const msg = () => el('div', { class: 'verdict', text: `Game data isn't loaded yet${dataError ? ': ' + dataError : ''}. Go to Settings → Refresh game data.` });
+  const msg = () => el('div', { class: 'verdict', text: `Game data isn't loaded yet${dataError ? ': ' + dataError : ''}. Go to the ⚙ Settings tab → Refresh game data.` });
   for (const id of ['#search-results', '#keep-list', '#quest-list', '#hideout-list']) $(id).replaceChildren(msg());
 }
 
@@ -980,6 +1095,8 @@ async function init() {
   bindScan(KeepLogic.formatHotkey(hotkeys.keys.scan));
   renderHotkeys();
   bindHotkeySettings();
+  bindDrag();
+  bindUpdates();
   const dock = await api.getDock();
   $('#set-dock').value = dock.position;
   if (dock.open) setDocked(true);

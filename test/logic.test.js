@@ -377,3 +377,42 @@ console.log('All scan matching tests passed');
   for (const m of L7.MAPS) for (const u of Object.values(L7.mapLinks(m))) assert.ok(/^https:\/\/[^\s]+$/.test(u), u);
   console.log('Maps tests passed');
 }
+
+// ---------- traders that sell an item, item search, versions ----------
+{
+  const L8 = require('../src/logic.js');
+  const offers = L8.sellerOffers({ sellers: [
+    { name: 'Peacekeeper', level: 2, price: 85, currency: 'USD', priceRUB: 11000 },
+    { name: 'Prapor', level: 1, price: 9000, currency: 'RUB', priceRUB: 9000 },
+    { name: 'Prapor', level: 1, price: 9000, currency: 'RUB', priceRUB: 9000 },
+    { name: 'Mechanic', level: 3, price: 0, currency: 'RUB', priceRUB: 0 },
+    { name: 'Skier', level: 2, price: 12000, currency: 'RUB', priceRUB: 12000, quest: 'Friend from the West - Part 1' },
+  ] });
+  assert.deepStrictEqual(offers.map((o) => o.name), ['Prapor', 'Peacekeeper', 'Skier'], 'cheapest first, duplicates and zero prices dropped');
+  assert.strictEqual(offers[2].quest, 'Friend from the West - Part 1');
+  assert.deepStrictEqual(L8.sellerOffers({}), []);
+  assert.deepStrictEqual(L8.sellerOffers(null), []);
+
+  assert.strictEqual(L8.formatPrice(12345, 'RUB'), '12,345 ₽');
+  assert.strictEqual(L8.formatPrice(85, 'USD'), '$85');
+  assert.strictEqual(L8.formatPrice(99.6, 'EUR'), '€100');
+  assert.strictEqual(L8.formatPrice(5), '5 ₽');
+
+  const items = [
+    { id: 'b', name: 'Bolts', shortName: 'Bolts' },
+    { id: 'n', name: 'Screw nut', shortName: 'Nuts' },
+    { id: 'p', name: 'Pack of bolts and nuts', shortName: 'BN' },
+    { id: 'g', name: 'Graphics card', shortName: 'GPU' },
+  ];
+  assert.deepStrictEqual(L8.searchItems(items, 'bolt').map((i) => i.id), ['b', 'p']);
+  assert.deepStrictEqual(L8.searchItems(items, 'gpu').map((i) => i.id), ['g'], 'short names match');
+  assert.deepStrictEqual(L8.searchItems(items, 'bolt', new Set(['b'])).map((i) => i.id), ['p'], 'already shown items skipped');
+  assert.deepStrictEqual(L8.searchItems(items, '  '), []);
+
+  assert.strictEqual(L8.compareVersions('v1.0.10', '1.0.9'), 1, 'numeric, not alphabetical');
+  assert.strictEqual(L8.compareVersions('1.0.2', 'v1.0.2'), 0);
+  assert.strictEqual(L8.compareVersions('1.0.1', '1.1.0'), -1);
+  assert.strictEqual(L8.compareVersions('2.0.0', '1.9.9'), 1);
+  assert.strictEqual(L8.compareVersions('garbage', '1.0.0'), 0, 'unreadable is never "newer"');
+  console.log('Trader offer, item search and version tests passed');
+}
