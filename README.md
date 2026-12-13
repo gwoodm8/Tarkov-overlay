@@ -30,8 +30,9 @@ The only times it looks at the game are the screen scan and the price check, and
 
 **Set Tarkov to *Borderless* (Settings → Graphics → Screen mode).** An overlay cannot draw over exclusive *Fullscreen* mode.
 
+- **A new install starts clear:** no quests or hideout levels ticked.
 - **Updating:** download the newer Setup exe and run it. Your ticks and settings are kept.
-- **Uninstalling:** Windows Settings → Apps → Installed apps → Tarkov Keep Overlay → Uninstall. Your progress stays in `%APPDATA%\tarkov-keep-overlay` in case you reinstall; delete that folder to remove it too.
+- **Uninstalling:** Windows Settings → Apps → Installed apps → Tarkov Keep Overlay → Uninstall. This also removes your ticks and settings (`%APPDATA%\Tarkov Keep Overlay`), so installing again starts clear.
 - **No install at all:** the Release also has `Tarkov-Keep-Overlay-Portable-<version>.exe`, which runs straight away from any folder (it starts a few seconds slower, as it unpacks itself each time).
 
 ## Running from source
@@ -39,7 +40,7 @@ The only times it looks at the game are the screen scan and the price check, and
 1. Install [Node.js](https://nodejs.org) (the LTS version).
 2. Open a terminal in this folder and run `npm install`, then `npm start`.
 
-The first `npm start` downloads Electron itself, so it takes a minute longer that once. Running from source and the installed app share the same progress and settings.
+The first `npm start` downloads Electron itself, so it takes a minute longer that once. Running from source keeps its own progress and settings (`%APPDATA%\tarkov-keep-overlay`), separate from the installed app.
 
 ## The top bar
 
@@ -75,7 +76,7 @@ Opacity, bar position and your hotkeys are remembered.
 
 What it can and can't know: the Tasks screen shows only active quests. Every quest that had to be finished to unlock an active one gets ticked automatically. Finished quests that nothing active depends on, such as the last quest in a chain, aren't on screen, so tick those by hand.
 
-Needs: Borderless mode, the game in English, and the quest names visible. If a scan finds nothing, start the app with `TKO_SCAN_DEBUG=1` and it saves the screenshot it read (`last-scan-raw.png` and `last-scan-ocr.png`) in its settings folder (`%APPDATA%\tarkov-keep-overlay`).
+Needs: Borderless mode, the game in English, and the quest names visible. If a scan finds nothing, start the app with `TKO_SCAN_DEBUG=1` and it saves the screenshot it read (`last-scan-raw.png` and `last-scan-ocr.png`) in its settings folder (`%APPDATA%\Tarkov Keep Overlay` for the installed app, `%APPDATA%\tarkov-keep-overlay` when running from source).
 
 ## Price check
 
@@ -85,7 +86,7 @@ Needs: Borderless mode, the game in English, and the quest names visible. If a s
 
 What it shows: **KEEP** with the quests and hideout levels that need the item, or **safe to sell**; the lowest flea market price, the 24-hour average, the listing fee and what you'd get after it; every trader's buy price; and the best place to sell. Prices come from tarkov.dev and can be up to an hour old. It doesn't know how many you own or the item's durability, so worn armour and weapons sell for less than shown.
 
-Needs the same as the screen scan: Borderless mode and the game in English. If it can't read a name, start the app with `TKO_SCAN_DEBUG=1` and it saves what it read as `last-price-raw.png` and `last-price-ocr.png` in `%APPDATA%\tarkov-keep-overlay`.
+Needs the same as the screen scan: Borderless mode and the game in English. If it can't read a name, start the app with `TKO_SCAN_DEBUG=1` and it saves what it read as `last-price-raw.png` and `last-price-ocr.png` in the same settings folder.
 
 ## How counts work
 

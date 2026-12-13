@@ -9,10 +9,14 @@
   ${endIf}
 !macroend
 
-; Remove that shortcut when the app is uninstalled (not when it is updated).
-; Your progress and settings in %APPDATA%\tarkov-keep-overlay are kept.
+; Uninstalling (but not updating) removes the desktop shortcut and the
+; installed app's progress and settings in %APPDATA%\Tarkov Keep Overlay, so a
+; later install starts clear. The folder used when running from source
+; (%APPDATA%\tarkov-keep-overlay) is left alone.
 !macro customUnInstall
   ${ifNot} ${isUpdated}
     Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+    SetShellVarContext current
+    RMDir /r "$APPDATA\Tarkov Keep Overlay"
   ${endIf}
 !macroend

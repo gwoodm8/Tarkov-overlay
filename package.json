@@ -1,6 +1,6 @@
 {
   "name": "tarkov-keep-overlay",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Always-on-top overlay showing which Escape from Tarkov items to keep for quests and hideout upgrades. Uses public tarkov.dev data; never reads or touches the game.",
   "main": "src/main.js",
   "scripts": {

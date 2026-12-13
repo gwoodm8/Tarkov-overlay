@@ -51,6 +51,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $report = @()
           $setup = Get-ChildItem dist -Filter 'Tarkov-Keep-Overlay-Setup-*.exe' | Select-Object -First 1
+          # Progress from running the app from source must not leak into, or be removed by, the installed app.
+          $devData = Join-Path $env:APPDATA 'tarkov-keep-overlay'
+          New-Item -ItemType Directory -Force $devData | Out-Null
+          '{"done":["dev-progress"]}' | Set-Content (Join-Path $devData 'progress.json')
           $report += "Installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB, 1)) MB)"
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tarkov Keep Overlay'
@@ -64,16 +68,19 @@ jobs:
           $p = Start-Process $exe -PassThru
           Start-Sleep -Seconds 20
           $alive = -not $p.HasExited
+          $freshClear = -not (Test-Path (Join-Path (Join-Path $env:APPDATA 'Tarkov Keep Overlay') 'progress.json'))
           $report += "App still running after 20 s: $alive"
-          $data = Join-Path $env:APPDATA 'tarkov-keep-overlay'
-          $report += "Data folder %APPDATA%\tarkov-keep-overlay: $(Test-Path $data)"
+          $data = Join-Path $env:APPDATA 'Tarkov Keep Overlay'
+          $report += "Data folder %APPDATA%\Tarkov Keep Overlay: $(Test-Path $data)"
           if (Test-Path $data) { $report += "Data files: " + ((Get-ChildItem $data -File | Select-Object -ExpandProperty Name) -join ', ') }
           Get-Process | Where-Object { $_.Path -like "$dir*" } | Stop-Process -Force
           Start-Sleep -Seconds 3
           $un = Get-ChildItem $dir -Filter 'Uninstall*.exe' | Select-Object -First 1
           Start-Process $un.FullName -ArgumentList '/S' -Wait
           Start-Sleep -Seconds 5
-          $report += "After uninstall: exe gone $(-not (Test-Path $exe)), Start Menu shortcut gone $(-not (Test-Path $startMenu)), desktop shortcut gone $(-not (Test-Path $desktop)), data folder kept $(Test-Path $data)"
+          $report += "After uninstall: exe gone $(-not (Test-Path $exe)), Start Menu shortcut gone $(-not (Test-Path $startMenu)), desktop shortcut gone $(-not (Test-Path $desktop)), data folder removed $(-not (Test-Path $data))"
+          $report += "Fresh install had no progress.json: $freshClear"
+          $report += "npm start folder left alone: $(Test-Path (Join-Path $devData 'progress.json'))"
           $report | Set-Content smoke.txt
           $report | ForEach-Object { Write-Output $_ }
           if (-not $installedOk -or -not $alive) { throw 'Smoke test failed' }
