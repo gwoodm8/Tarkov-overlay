@@ -584,3 +584,28 @@ input[type=range] { accent-color: var(--tab-on); }
 /* Settings is a small gear tab so seven tabs fit */
 #tabs button.tab-icon { flex: 0 0 auto; padding-left: 9px; padding-right: 9px; font-size: 15px; line-height: 1; }
 #tabs button.tab-icon.active { padding-right: 16px; }
+
+/* Collected counters:  − [ 3 ] /8 +  */
+.counter { display: inline-flex; align-items: center; flex: none; border: 1px solid var(--line); background: #0e1011; height: 22px; }
+.counter .count-btn { width: 20px; height: 20px; padding: 0; border: 0; background: linear-gradient(#25292b, #1a1d1f); font-weight: 700; line-height: 20px; }
+.counter .count-btn:hover { color: var(--bright); background: linear-gradient(#34383b, #24272a); }
+.counter .count-in {
+  width: 34px; height: 20px; padding: 0 2px; border: 0; background: transparent; color: var(--bright);
+  font: inherit; font-weight: 700; text-align: right; user-select: text; -moz-appearance: textfield;
+}
+.counter .count-in::-webkit-inner-spin-button, .counter .count-in::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.counter .count-in:focus { outline: 1px solid var(--line-hi); }
+.counter .of { color: var(--muted); padding: 0 4px 0 1px; font-size: 12px; min-width: 22px; }
+.counter .tick { display: none; color: var(--keep); font-weight: 700; padding-right: 4px; }
+.counter.got { border-color: var(--keep); }
+.counter.got .tick { display: inline; }
+.counter.got .of { color: var(--keep); }
+.counter.compact .count-in { width: 28px; }
+.item-count .counter { margin-top: 4px; }
+
+/* Rows you've collected enough of */
+.row-item.got .nm, .item.got .item-name b { color: var(--muted); }
+.row-item.got img, .item.got .item-head img { opacity: 0.55; }
+.item.got { border-left-color: #4d6a2e; }
+.row-item > .f { color: var(--fir); font-size: 11px; font-weight: 700; flex: none; }
+.keep-help { margin: 0; }

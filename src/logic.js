@@ -24,6 +24,8 @@
     includeOptional: false,
     showQuests: true,
     showHideout: true,
+    owned: {},           // keep-row key (item id or "group:...") -> how many you have put aside
+    handIns: {},         // taskId -> { key: n } taken off `owned` when that quest was ticked
   };
 
   function normalizeProgress(p) {
@@ -31,7 +33,21 @@
       completedTasks: Object.assign({}, (p && p.completedTasks) || {}),
       hideout: Object.assign({}, (p && p.hideout) || {}),
       activeTasks: Object.assign({}, (p && p.activeTasks) || {}),
+      owned: cleanCounts(p && p.owned),
+      handIns: Object.fromEntries(Object.entries((p && p.handIns) || {})
+        .filter(([, v]) => v && typeof v === 'object')
+        .map(([k, v]) => [k, cleanCounts(v)])),
     });
+  }
+
+  // Whole numbers from 0 to 9999; zeros are left out.
+  function cleanCounts(o) {
+    const out = {};
+    for (const [k, v] of Object.entries(o && typeof o === 'object' ? o : {})) {
+      const n = Math.min(9999, Math.floor(Number(v)));
+      if (n > 0) out[k] = n;
+    }
+    return out;
   }
 
   function taskIsRelevant(task, progress) {
@@ -897,7 +913,49 @@
     return 0;
   }
 
+
+  // ---------- collected counters ----------
+  // How many of a keep-list row you still have to hand in (the target for the
+  // counter): definite needs plus the ones alternatives might cover.
+  function needTarget(rec) {
+    return rec ? (rec.total || 0) + (rec.altTotal || 0) : 0;
+  }
+  function ownedOf(progress, key) {
+    return (progress && progress.owned && progress.owned[key]) || 0;
+  }
+  function isCollected(progress, rec) {
+    const t = needTarget(rec);
+    return t > 0 && ownedOf(progress, rec.item.id) >= t;
+  }
+  function needTotals(needs) {
+    return Object.fromEntries((needs || []).map((r) => [r.item.id, needTarget(r)]));
+  }
+  // Items you hand in leave your stash: when a change (ticking a quest,
+  // building a module) lowers what's needed, take that many off what you've
+  // collected. Returns { owned, used } where `used` says what was taken, so it
+  // can be given back if the change is undone.
+  function consumeOwned(owned, before, after) {
+    const out = Object.assign({}, owned);
+    const used = {};
+    for (const [key, was] of Object.entries(before || {})) {
+      const drop = was - ((after && after[key]) || 0);
+      const have = out[key] || 0;
+      const take = Math.min(have, Math.max(0, drop));
+      if (take > 0) {
+        used[key] = take;
+        if (have - take > 0) out[key] = have - take;
+        else delete out[key];
+      }
+    }
+    return { owned: out, used };
+  }
+  function restoreOwned(owned, used) {
+    const out = Object.assign({}, owned);
+    for (const [key, n] of Object.entries(used || {})) if (n > 0) out[key] = Math.min(9999, (out[key] || 0) + n);
+    return out;
+  }
+
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { searchItems, sellerOffers, formatPrice, parseVersion, compareVersions, MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { needTarget, ownedOf, isCollected, needTotals, consumeOwned, restoreOwned, searchItems, sellerOffers, formatPrice, parseVersion, compareVersions, MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });

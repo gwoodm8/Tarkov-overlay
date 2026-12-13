@@ -416,3 +416,28 @@ console.log('All scan matching tests passed');
   assert.strictEqual(L8.compareVersions('garbage', '1.0.0'), 0, 'unreadable is never "newer"');
   console.log('Trader offer, item search and version tests passed');
 }
+
+// ---------- collected counters ----------
+{
+  const L9 = require('../src/logic.js');
+  const p = L9.normalizeProgress({ owned: { a: 3, b: 'x', c: -2, d: 2.7, e: 1e9 }, handIns: { t1: { a: 1 }, bad: 5 } });
+  assert.deepStrictEqual(p.owned, { a: 3, d: 2, e: 9999 }, 'counts cleaned: whole numbers, 0..9999');
+  assert.deepStrictEqual(p.handIns, { t1: { a: 1 } });
+  assert.deepStrictEqual(L9.normalizeProgress(null).owned, {}, 'old saves without counters still load');
+
+  const rec = { item: { id: 'a' }, total: 3, altTotal: 0 };
+  assert.strictEqual(L9.needTarget(rec), 3);
+  assert.strictEqual(L9.needTarget({ item: { id: 'x' }, total: 2, altTotal: 1 }), 3, 'alternatives count toward the target');
+  assert.strictEqual(L9.isCollected(p, rec), true);
+  assert.strictEqual(L9.isCollected(L9.normalizeProgress({ owned: { a: 2 } }), rec), false);
+  assert.strictEqual(L9.isCollected(p, { item: { id: 'z' }, total: 0, altTotal: 0 }), false, 'nothing needed is never "collected"');
+
+  // Handing in 3 of 8 bolts takes 3 off; only what you have is taken.
+  const r = L9.consumeOwned({ bolts: 5, wires: 1, gpu: 2 }, { bolts: 8, wires: 3, gpu: 2 }, { bolts: 5, gpu: 2 });
+  assert.deepStrictEqual(r.owned, { bolts: 2, gpu: 2 });
+  assert.deepStrictEqual(r.used, { bolts: 3, wires: 1 });
+  assert.deepStrictEqual(L9.restoreOwned(r.owned, r.used), { bolts: 5, wires: 1, gpu: 2 }, 'undo gives them back exactly');
+  assert.deepStrictEqual(L9.consumeOwned({}, { a: 3 }, {}).used, {}, 'nothing collected, nothing taken');
+  assert.deepStrictEqual(L9.consumeOwned({ a: 3 }, { a: 3 }, { a: 5 }).owned, { a: 3 }, 'a rising need takes nothing');
+  console.log('Collected counter tests passed');
+}

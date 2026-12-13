@@ -60,6 +60,53 @@ function memberList(rec) {
     el('p', { class: 'small', text: names.join(', ') + (names.length < rec.members.length ? ' (in several variants)' : '') }));
 }
 
+// ---------- collected counters ----------
+// One count per keep-list row (item, or "Any ..." category), shared by every
+// place it appears. Changing it updates all of them at once.
+function setOwned(key, n) {
+  const v = Math.max(0, Math.min(9999, Math.floor(Number(n) || 0)));
+  if (v > 0) progress.owned[key] = v;
+  else delete progress.owned[key];
+  saveProgress();
+  refreshCounters(key);
+}
+
+function refreshCounters(key) {
+  const rec = needs.find((r) => r.item.id === key);
+  const have = KeepLogic.ownedOf(progress, key);
+  const got = rec ? KeepLogic.isCollected(progress, rec) : false;
+  document.querySelectorAll('[data-count-key]').forEach((node) => {
+    if (node.getAttribute('data-count-key') !== key) return;
+    if (node.matches('input') && document.activeElement !== node) node.value = String(have);
+    if (node.matches('.counter, [data-count-row]')) node.classList.toggle('got', got);
+  });
+  updateKeepSummary();
+}
+
+function counter(rec, opts) {
+  const key = rec.item.id;
+  const target = KeepLogic.needTarget(rec);
+  const stop = (e) => e.stopPropagation();
+  const input = el('input', {
+    type: 'number', min: '0', max: '9999', class: 'count-in', 'data-count-key': key,
+    value: String(KeepLogic.ownedOf(progress, key)), title: 'How many you have put aside. Type a number or use − and +',
+    'aria-label': `How many ${rec.item.name} you have`,
+  });
+  input.addEventListener('click', stop);
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('input', () => { if (input.value !== '') setOwned(key, input.value); });
+  input.addEventListener('change', () => { setOwned(key, input.value); input.value = String(KeepLogic.ownedOf(progress, key)); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); e.stopPropagation(); });
+  const step = (d) => el('button', {
+    class: 'count-btn', text: d > 0 ? '+' : '−', title: d > 0 ? 'One more (Shift: +5)' : 'One fewer (Shift: −5)', tabindex: '-1',
+    onclick: (e) => { e.stopPropagation(); setOwned(key, KeepLogic.ownedOf(progress, key) + d * (e.shiftKey ? 5 : 1)); },
+  });
+  const box = el('span', { class: 'counter' + (opts && opts.compact ? ' compact' : '') + (KeepLogic.isCollected(progress, rec) ? ' got' : ''), 'data-count-key': key },
+    step(-1), input, el('span', { class: 'of', text: '/' + target }), step(1), el('span', { class: 'tick', text: '✓' }));
+  box.addEventListener('click', stop);
+  return box;
+}
+
 function itemCard(rec) {
   const entries = rec.entries.map((e) =>
     el('li', null,
@@ -70,7 +117,7 @@ function itemCard(rec) {
       e.fir ? el('span', { class: 'tag fir', text: 'FIR' }) : null,
       el('span', { class: 'n', text: '×' + e.count })));
 
-  return el('div', { class: 'item', 'data-item-id': rec.item.id },
+  return el('div', { class: 'item' + (KeepLogic.isCollected(progress, rec) ? ' got' : ''), 'data-item-id': rec.item.id, 'data-count-row': '', 'data-count-key': rec.item.id },
     el('div', { class: 'item-head' },
       icon(rec.item),
       el('div', { class: 'item-name' },
@@ -78,6 +125,7 @@ function itemCard(rec) {
         el('span', { text: rec.group ? `Any one of ${rec.members.length} items counts` : rec.item.shortName })),
       el('div', { class: 'item-count' },
         'KEEP ' + countText(rec),
+        counter(rec),
         rec.firTotal ? el('small', { text: `${rec.firTotal} found in raid` }) : null,
         rec.altTotal && !rec.group ? el('small', { text: `+${rec.altTotal} if picked over alternatives` }) : null)),
     el('ul', { class: 'entries' }, entries),
@@ -147,6 +195,14 @@ function renderSearch() {
 }
 
 // ---------- keep list tab ----------
+let keepShown = [];
+function updateKeepSummary() {
+  const box = $('#keep-summary');
+  if (!box || !gameData) return;
+  const got = needs.filter((r) => KeepLogic.isCollected(progress, r)).length;
+  box.textContent = `${keepShown.length} items · ${keepShown.reduce((s, r) => s + r.total, 0)} pieces in total · ${got} of ${needs.length} collected`;
+}
+
 function renderKeep() {
   const box = $('#keep-list');
   box.replaceChildren();
@@ -155,14 +211,18 @@ function renderKeep() {
   let list = $('#keep-filter').value.trim() ? KeepLogic.searchNeeds(needs, $('#keep-filter').value) : needs.slice();
   if (firOnly) list = list.filter((r) => r.firTotal > 0 || r.entries.some((e) => e.fir));
   if ($('#keep-sort').value === 'count') list.sort((a, b) => b.total + b.altTotal - (a.total + a.altTotal));
-
-  $('#keep-summary').textContent = `${list.length} items · ${list.reduce((s, r) => s + r.total, 0)} pieces in total`;
+  // Items you've collected enough of go to the bottom (or are hidden).
+  if ($('#keep-hide-got').checked) list = list.filter((r) => !KeepLogic.isCollected(progress, r));
+  list.sort((a, b) => KeepLogic.isCollected(progress, a) - KeepLogic.isCollected(progress, b));
+  keepShown = list;
+  updateKeepSummary();
 
   for (const rec of list) {
-    const row = el('div', { class: 'row-item', title: 'Show details', 'data-item-id': rec.item.id },
+    const row = el('div', { class: 'row-item' + (KeepLogic.isCollected(progress, rec) ? ' got' : ''), title: 'Show details', 'data-item-id': rec.item.id, 'data-count-row': '', 'data-count-key': rec.item.id },
       icon(rec.item),
       el('span', { class: 'nm' }, rec.item.name, rec.group ? el('span', { class: 'grp', text: ` · ${rec.members.length} items` }) : null),
-      el('span', { class: 'ct' }, '×' + countText(rec), rec.firTotal ? el('span', { class: 'f', text: `${rec.firTotal} FIR` }) : null));
+      rec.firTotal ? el('span', { class: 'f', title: `${rec.firTotal} must be found in raid`, text: `${rec.firTotal} FIR` }) : null,
+      counter(rec, { compact: true }));
     row.addEventListener('click', () => {
       $('#search').value = rec.item.name;
       switchTab('search');
@@ -346,7 +406,7 @@ function questPanel(t, done) {
           !done && total > r.count ? el('em', { class: 'muted', title: 'Across all your unfinished quests and hideout upgrades', text: ` · keep ${countText(keep)} in total` }) : null),
         r.fir ? el('span', { class: 'tag fir', title: 'Found in Raid', text: 'FIR' }) : null,
         el('span', { class: 'n', text: '×' + r.count }),
-        status);
+        !done && keep ? counter(keep, { compact: true }) : status);
     })));
   } else {
     panel.append(el('p', { class: 'muted small', text: 'This quest doesn\'t take any items from your stash.' }));
@@ -400,12 +460,25 @@ function renderQuests() {
           progress.activeTasks[t.id] && !done ? el('span', { class: 'tag active', text: 'ACTIVE' }) : null));
       cb.addEventListener('click', (ev) => {
         const ids = [t.id];
-        if (cb.checked && ev.shiftKey) ids.push(...KeepLogic.prerequisites(gameData.tasks, t.id));
+        const chain = cb.checked && ev.shiftKey;
+        if (chain) ids.push(...KeepLogic.prerequisites(gameData.tasks, t.id));
+        const totalsBefore = KeepLogic.needTotals(needs);
         for (const id of ids) {
           if (cb.checked) {
             progress.completedTasks[id] = true;
             delete progress.activeTasks[id];
           } else delete progress.completedTasks[id];
+        }
+        // Ticking one quest = you handed its items in, so they come off what
+        // you've collected; unticking gives them back. (A shift-click catch-up
+        // of old quests doesn't, as those items were handed in long ago.)
+        if (cb.checked && !chain) {
+          const hand = KeepLogic.consumeOwned(progress.owned, totalsBefore, KeepLogic.needTotals(KeepLogic.buildNeeds(gameData, progress)));
+          progress.owned = hand.owned;
+          if (Object.keys(hand.used).length) progress.handIns[t.id] = hand.used;
+        } else if (!cb.checked && progress.handIns[t.id]) {
+          progress.owned = KeepLogic.restoreOwned(progress.owned, progress.handIns[t.id]);
+          delete progress.handIns[t.id];
         }
         saveProgress();
         recompute();
@@ -561,10 +634,12 @@ function requirementList(lvl) {
   for (const r of lvl.itemRequirements || []) {
     if (!r || !r.item) continue;
     const money = KeepLogic.isCurrency(r.item.id);
+    const keep = money ? null : needs.find((n) => n.item.id === r.item.id);
     rows.push(el('li', { class: 'req item-req', title: r.item.name },
       icon(r.item, 'req-icon'),
       el('span', { class: 'what', text: r.item.name }),
-      el('span', { class: 'n', text: money ? r.count.toLocaleString() : '×' + r.count })));
+      el('span', { class: 'n', text: money ? r.count.toLocaleString() : '×' + r.count }),
+      keep ? counter(keep, { compact: true }) : null));
   }
   return rows.length ? el('ul', { class: 'reqs' }, rows) : el('p', { class: 'muted small', text: 'No requirements.' });
 }
@@ -580,10 +655,15 @@ function levelText(n) {
 
 function applyHideoutPlanNow(s, plan) {
   const { levels, before } = KeepLogic.applyHideoutPlan(progress.hideout, plan);
+  const totalsBefore = KeepLogic.needTotals(needs);
   progress.hideout = levels;
+  // The items went into the build, so they come off what you've collected.
+  const hand = KeepLogic.consumeOwned(progress.owned, totalsBefore, KeepLogic.needTotals(KeepLogic.buildNeeds(gameData, progress)));
+  progress.owned = hand.owned;
   const target = plan.steps[plan.steps.length - 1];
   lastHideoutChange = {
     before,
+    used: hand.used,
     text: plan.prerequisites
       ? `Upgraded ${s.name} to level ${target.level} and ${plan.prerequisites} module${plan.prerequisites === 1 ? '' : 's'} it needed.`
       : `Upgraded ${s.name} to level ${target.level}.`,
@@ -597,6 +677,7 @@ function applyHideoutPlanNow(s, plan) {
 function undoHideoutChange() {
   if (!lastHideoutChange) return;
   Object.assign(progress.hideout, lastHideoutChange.before);
+  progress.owned = KeepLogic.restoreOwned(progress.owned, lastHideoutChange.used);
   lastHideoutChange = null;
   saveProgress();
   recompute();
@@ -622,8 +703,12 @@ function upgradeConfirmation(s, plan, nextLevel) {
   const needs = el('div', { class: 'chain-needs' }, el('b', { text: 'In total you need:' }));
   if (plan.items.length || plan.money.length) {
     needs.append(el('ul', { class: 'reqs' },
-      plan.items.map((r) => el('li', { class: 'req item-req', title: r.item.name },
-        icon(r.item, 'req-icon'), el('span', { class: 'what', text: r.item.name }), el('span', { class: 'n', text: '×' + r.count }))),
+      plan.items.map((r) => {
+        const keep = needs.find((n) => n.item.id === r.item.id);
+        return el('li', { class: 'req item-req', title: r.item.name },
+          icon(r.item, 'req-icon'), el('span', { class: 'what', text: r.item.name }), el('span', { class: 'n', text: '×' + r.count }),
+          keep ? counter(keep, { compact: true }) : null);
+      }),
       plan.money.map((r) => el('li', { class: 'req item-req' },
         icon(r.item, 'req-icon'), el('span', { class: 'what', text: r.item.name }), el('span', { class: 'n', text: r.count.toLocaleString() })))));
   } else {
@@ -901,6 +986,7 @@ function bindChrome() {
   $('#keep-filter').addEventListener('input', renderKeep);
   $('#keep-sort').addEventListener('change', renderKeep);
   $('#keep-fir').addEventListener('change', renderKeep);
+  $('#keep-hide-got').addEventListener('change', renderKeep);
   $('#quest-filter').addEventListener('input', renderQuests);
   $('#quest-items-only').addEventListener('change', renderQuests);
   $('#quest-hide-done').addEventListener('change', renderQuests);
