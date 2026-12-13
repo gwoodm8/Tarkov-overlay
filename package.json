@@ -6,7 +6,10 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/logic.test.js",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win nsis --x64",
+    "dist:portable": "electron-builder --win portable --x64",
+    "dist:all": "electron-builder --win nsis portable --x64",
+    "pack": "electron-builder --dir"
   },
   "license": "MIT",
   "devDependencies": {
@@ -16,21 +19,73 @@
   "build": {
     "appId": "local.tarkov-keep-overlay",
     "productName": "Tarkov Keep Overlay",
-    "files": [
-      "src/**/*"
-    ],
-    "win": {
-      "target": "portable"
+    "copyright": "MIT licence. Not affiliated with Battlestate Games.",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
     },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!node_modules/tesseract.js-core/*.wasm.js"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
     "asarUnpack": [
       "node_modules/tesseract.js/**",
       "node_modules/tesseract.js-core/**",
-      "node_modules/@tesseract.js-data/**"
-    ]
+      "node_modules/@tesseract.js-data/**",
+      "node_modules/wasm-feature-detect/**",
+      "node_modules/bmp-js/**",
+      "node_modules/idb-keyval/**",
+      "node_modules/is-url/**",
+      "node_modules/node-fetch/**",
+      "node_modules/whatwg-url/**",
+      "node_modules/tr46/**",
+      "node_modules/webidl-conversions/**",
+      "node_modules/encoding/**",
+      "node_modules/iconv-lite/**",
+      "node_modules/safer-buffer/**",
+      "node_modules/regenerator-runtime/**",
+      "node_modules/zlibjs/**",
+      "node_modules/opencollective-postinstall/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "linux": {
+      "target": "dir",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createStartMenuShortcut": true,
+      "createDesktopShortcut": false,
+      "shortcutName": "Tarkov Keep Overlay",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "artifactName": "Tarkov-Keep-Overlay-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Tarkov-Keep-Overlay-Portable-${version}.${ext}"
+    }
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "jsonpath-plus": "^11.3.0",
     "tesseract.js": "^7.0.0"
-  }
+  },
+  "author": "Tarkov Keep Overlay"
 }

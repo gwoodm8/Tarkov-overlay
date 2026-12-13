@@ -8,16 +8,27 @@ const { createWorker } = require('tesseract.js');
 
 let workerPromise = null;
 
+// In the installed app, code is packed into app.asar, but the OCR worker
+// thread loads its files straight from disk. Those packages are unpacked next
+// to it (see "asarUnpack" in package.json); point at that copy.
+function unpacked(p) {
+  return p.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+}
+
 // The language data ships with the app, so scanning needs no internet.
 function langPath() {
-  const dir = path.join(path.dirname(require.resolve('@tesseract.js-data/eng/package.json')), '4.0.0_best_int');
-  return dir.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+  return unpacked(path.join(path.dirname(require.resolve('@tesseract.js-data/eng/package.json')), '4.0.0_best_int'));
+}
+
+function workerPath() {
+  return unpacked(path.join(path.dirname(require.resolve('tesseract.js/package.json')), 'src', 'worker-script', 'node', 'index.js'));
 }
 
 function getWorker() {
   if (!workerPromise) {
     workerPromise = createWorker('eng', 1, {
       langPath: langPath(),
+      workerPath: workerPath(),
       gzip: true,
       cacheMethod: 'none',
     }).catch((err) => {

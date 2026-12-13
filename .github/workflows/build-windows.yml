@@ -1,0 +1,114 @@
+name: Build Windows installer
+
+# Runs when a version tag (v1.0.0, v1.1.0, ...) is pushed, or by hand from the
+# Actions tab ("Run workflow"). A tag also publishes a GitHub Release with the
+# installer attached.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build installer and portable exe
+        run: npx electron-builder --win nsis portable --x64 --publish never
+
+      # Install it the way a user would (silently), start it, check the
+      # shortcuts and data folder, then uninstall it again.
+      - name: Smoke test the installer
+        id: smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = @()
+          $setup = Get-ChildItem dist -Filter 'Tarkov-Keep-Overlay-Setup-*.exe' | Select-Object -First 1
+          $report += "Installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB, 1)) MB)"
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tarkov Keep Overlay'
+          $exe = Join-Path $dir 'Tarkov Keep Overlay.exe'
+          $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Tarkov Keep Overlay.lnk'
+          $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Tarkov Keep Overlay.lnk'
+          $report += "Installed exe: $(Test-Path $exe)"
+          $report += "Start Menu shortcut: $(Test-Path $startMenu)"
+          $report += "Desktop shortcut: $(Test-Path $desktop)"
+          $installedOk = (Test-Path $exe) -and (Test-Path $startMenu)
+          $p = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          $alive = -not $p.HasExited
+          $report += "App still running after 20 s: $alive"
+          $data = Join-Path $env:APPDATA 'tarkov-keep-overlay'
+          $report += "Data folder %APPDATA%\tarkov-keep-overlay: $(Test-Path $data)"
+          if (Test-Path $data) { $report += "Data files: " + ((Get-ChildItem $data -File | Select-Object -ExpandProperty Name) -join ', ') }
+          Get-Process | Where-Object { $_.Path -like "$dir*" } | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          $un = Get-ChildItem $dir -Filter 'Uninstall*.exe' | Select-Object -First 1
+          Start-Process $un.FullName -ArgumentList '/S' -Wait
+          Start-Sleep -Seconds 5
+          $report += "After uninstall: exe gone $(-not (Test-Path $exe)), Start Menu shortcut gone $(-not (Test-Path $startMenu)), desktop shortcut gone $(-not (Test-Path $desktop)), data folder kept $(Test-Path $data)"
+          $report | Set-Content smoke.txt
+          $report | ForEach-Object { Write-Output $_ }
+          if (-not $installedOk -or -not $alive) { throw 'Smoke test failed' }
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tarkov-Keep-Overlay-Windows
+          path: |
+            dist/*.exe
+          if-no-files-found: error
+
+      - name: Publish a release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Tarkov-Keep-Overlay-Setup-*.exe
+            dist/Tarkov-Keep-Overlay-Portable-*.exe
+          body: |
+            **Download `Tarkov-Keep-Overlay-Setup-*.exe` below, run it and follow the steps.**
+            No Node.js or other setup is needed. The portable exe runs without installing.
+
+            Windows may show "Windows protected your PC" because the app isn't code-signed: click **More info → Run anyway**.
+
+      # A short text report on the build-reports branch, so the result can be
+      # checked without opening the Actions page.
+      - name: Write build report
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p report && cd report
+          {
+            echo "Build: ${{ github.ref_name }} @ ${{ github.sha }}"
+            echo "Result: ${{ job.status }}"
+            echo "Date: $(date -u)"
+            echo
+            cat ../smoke.txt 2>/dev/null || echo "(no smoke test output)"
+            echo
+            ls -l ../dist/*.exe 2>/dev/null || echo "(no exe built)"
+            sha256sum ../dist/*.exe 2>/dev/null || true
+          } > build-report.txt
+          git init -q
+          git config user.name "build bot"
+          git config user.email "actions@users.noreply.github.com"
+          git checkout -q -b build-reports
+          git add build-report.txt
+          git commit -q -m "Build report for ${{ github.ref_name }}"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" build-reports

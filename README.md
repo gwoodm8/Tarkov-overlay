@@ -21,25 +21,25 @@ The app never reads the game's memory, files or network traffic. It is a separat
 
 The only times it looks at the game are the screen scan and the price check, and only when you press their hotkey. It takes an ordinary screenshot of your monitor, the way OBS or Discord screen share does, and reads the text on your own PC. Screen-reading tools like this have been used by players for years, but Battlestate has not officially approved any of them, so no third-party tool can promise zero risk.
 
-## Setup (Windows)
+## Install (Windows 10/11)
 
-1. Install [Node.js](https://nodejs.org) (the LTS version).
-2. Open a terminal in this folder and run:
-   ```
-   npm install
-   npm start
-   ```
-3. Optional: build a single `.exe` you can launch without a terminal:
-   ```
-   npm run dist
-   ```
-   The file appears in `dist/`.
-
-The first `npm start` downloads Electron itself ("Downloading Electron binary..."), so it takes a minute longer that once.
-
-**If `npm start` says "Electron failed to install correctly"**, you have an older copy of this project, from before it moved to Electron 45; older Electron versions don't install properly on Node.js 23 or newer. Download the latest ZIP from GitHub into a new folder and run `npm install` and `npm start` there. The vulnerability warnings npm prints come from the `.exe` build tool, not the overlay itself.
+1. Go to this repository's **Releases** page on GitHub and download **`Tarkov-Keep-Overlay-Setup-<version>.exe`**.
+2. Run it. If Windows says **"Windows protected your PC"**, click **More info → Run anyway** (the app isn't code-signed, which costs money every year; it's still the same open code as here).
+3. Choose where to install (the default is fine) and whether you want a desktop shortcut. No administrator rights are needed, and you don't need Node.js or anything else.
+4. Start it from the **Start menu** (Tarkov Keep Overlay) or the desktop shortcut. It appears as a thin bar at the top of your screen.
 
 **Set Tarkov to *Borderless* (Settings → Graphics → Screen mode).** An overlay cannot draw over exclusive *Fullscreen* mode.
+
+- **Updating:** download the newer Setup exe and run it. Your ticks and settings are kept.
+- **Uninstalling:** Windows Settings → Apps → Installed apps → Tarkov Keep Overlay → Uninstall. Your progress stays in `%APPDATA%\tarkov-keep-overlay` in case you reinstall; delete that folder to remove it too.
+- **No install at all:** the Release also has `Tarkov-Keep-Overlay-Portable-<version>.exe`, which runs straight away from any folder (it starts a few seconds slower, as it unpacks itself each time).
+
+## Running from source
+
+1. Install [Node.js](https://nodejs.org) (the LTS version).
+2. Open a terminal in this folder and run `npm install`, then `npm start`.
+
+The first `npm start` downloads Electron itself, so it takes a minute longer that once. Running from source and the installed app share the same progress and settings.
 
 ## The top bar
 
@@ -96,6 +96,27 @@ Needs the same as the screen scan: Borderless mode and the game in English. If i
 - Hideout levels at or below the level you set, and quests you ticked, are not counted.
 
 ## Development
+
+### Building the installer
+
+The easy way is to let GitHub build it on Windows:
+
+1. Raise `"version"` in `package.json` (for example to `1.1.0`) and commit.
+2. Push a matching tag: `git tag v1.1.0` then `git push origin v1.1.0`.
+3. The **Build Windows installer** workflow (Actions tab) runs the tests, builds the Setup and portable exes, installs and starts the app on a Windows machine to check it works, then publishes a Release with both exes attached. It takes about 10 minutes. You can also start it by hand from the Actions tab (**Run workflow**); the exes are then under the run's *Artifacts* instead of a Release.
+
+To build on your own Windows PC instead:
+
+```
+npm install
+npm run dist            # Setup installer   -> dist/Tarkov-Keep-Overlay-Setup-<version>.exe
+npm run dist:portable   # portable exe      -> dist/Tarkov-Keep-Overlay-Portable-<version>.exe
+npm run dist:all        # both
+```
+
+Packaging settings live in the `"build"` section of `package.json`; the installer's extra step (the desktop shortcut question) is in `build/installer.nsh`, and the app icon is `build/icon.png`. The OCR engine and its language data are unpacked next to the app (`asarUnpack`) because the OCR worker loads them straight from disk.
+
+### Tests and sample data
 
 ```
 npm test                                         # logic tests, no Electron needed

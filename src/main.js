@@ -132,6 +132,9 @@ let failedHotkeys = []; // actions whose key another program already holds
 let win = null;
 let clickThrough = false;
 
+// Keep settings, progress and cached data in %APPDATA%\tarkov-keep-overlay,
+// the same folder whether the app runs from source (npm start) or installed.
+app.setPath('userData', path.join(app.getPath('appData'), 'tarkov-keep-overlay'));
 const dataDir = () => app.getPath('userData');
 const file = (name) => path.join(dataDir(), name);
 
