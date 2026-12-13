@@ -13,7 +13,7 @@ It lists every item you still need for your unfinished quests and hideout upgrad
 - **Hideout**: a bunker-style grid of every module with its level. Tap a module to open a drop-down of everything the next upgrade needs (items, other modules, trader and skill levels, build time). Press the green **Upgrade** button once you've built it in game. If other modules have to be built first, the button says so (for example "Build (+3 modules)") and shows the whole chain in build order, raising each module only to the lowest level needed, with the total items, money and build time, before you confirm. One **Undo** reverses the whole batch. The overlay can't see your stash, so it lists what's needed rather than what's missing.
 - **Maps**: every map, with a link to its interactive map on tarkov.dev (extracts, spawns, loot, keys) and its wiki page. Links open in your browser.
 - **Mods**: a button that opens the Weapon Modder on tarkovkit.com in your browser, to plan weapon builds.
-- **Settings** (the ⚙ tab): PvP or PvE data, BEAR or USEC (hides the other faction's quests), Kappa-only mode, optional objectives, window opacity.
+- **Settings** (the ⚙ tab): colour themes (presets or your own colours), PvP or PvE data, BEAR or USEC (hides the other faction's quests), Kappa-only mode, optional objectives, window opacity.
 
 Quest and hideout data comes from the community [tarkov.dev](https://tarkov.dev) API and refreshes every 6 hours (or on demand). Your progress is saved on your computer.
 
@@ -58,6 +58,10 @@ The overlay lives in a thin gold bar at the top edge of your screen. While it's 
 - **Close it**: press **▲ Collapse** at the bottom of the panel, the ▴ button at the top, or `Ctrl+Shift+K` again.
 - If you opened it with the mouse, it tucks itself away when you move the mouse off it. If you clicked into it, it tucks away when you click back into the game. If you opened it with a hotkey (or a scan or price check opened it), it stays open until you close it.
 - **Move the bar**: open the panel and drag its title strip ("KEEP OR SELL?") left or right. The bar stays where you leave it, also after a restart. **Settings → Top bar position** puts it back at the left, centre or right. It sits on your main monitor.
+
+## Themes
+
+Change the app's colours in **⚙ Settings → Theme**. Pick a ready-made theme (Stash, Woodland, Desert, Night ops, Blood, or the light Arctic), or click any of the five colour squares (Background, Frames, Text, Accent, Highlight) to choose your own; every other shade is worked out from those five. If a combination would be hard to read, the overlay says so under the squares. **Reset to default** brings back the stash look. Your theme is remembered between restarts and isn't touched by **Reset progress**.
 
 ## Hotkeys
 

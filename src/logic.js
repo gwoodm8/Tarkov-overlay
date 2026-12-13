@@ -955,7 +955,71 @@
     return out;
   }
 
+
+  // ---------- colour themes ----------
+  // Five colours make a theme; the stylesheet mixes every other shade from them.
+  const THEME_KEYS = ['bg', 'line', 'text', 'accent', 'plate'];
+  const THEMES = [
+    { id: 'stash', name: 'Stash (default)', colors: { bg: '#0b0d0e', line: '#3b3f41', text: '#c9ccc9', accent: '#c2ab78', plate: '#c4c7c3' } },
+    { id: 'woodland', name: 'Woodland', colors: { bg: '#0b0f0b', line: '#364535', text: '#c9d3c2', accent: '#a9c46c', plate: '#b8c9a2' } },
+    { id: 'desert', name: 'Desert', colors: { bg: '#14110d', line: '#4b4235', text: '#ddd3bf', accent: '#d9a85b', plate: '#d8c8a8' } },
+    { id: 'night', name: 'Night ops', colors: { bg: '#070b13', line: '#2c3a52', text: '#c2cde2', accent: '#6fa8ff', plate: '#a9c1ea' } },
+    { id: 'blood', name: 'Blood', colors: { bg: '#110a0a', line: '#4a2f2f', text: '#dcc9c7', accent: '#d65a4a', plate: '#d9b5ae' } },
+    { id: 'arctic', name: 'Arctic (light)', colors: { bg: '#e9ecee', line: '#a7b0b6', text: '#1f2a30', accent: '#2f6f9f', plate: '#34444e' } },
+  ];
+  const isHexColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+
+  // A saved theme -> { id, colors } with every colour valid (missing or broken
+  // ones fall back to the preset, or to the default theme).
+  function normalizeTheme(saved) {
+    const base = THEMES.find((t) => saved && t.id === saved.id) || THEMES[0];
+    const id = saved && (saved.id === 'custom' || THEMES.some((t) => t.id === saved.id)) ? saved.id : THEMES[0].id;
+    const colors = {};
+    for (const k of THEME_KEYS) {
+      const c = saved && saved.colors && saved.colors[k];
+      colors[k] = id === 'custom' && isHexColor(c) ? c.toLowerCase() : base.colors[k]; // custom: base is the default
+    }
+    return { id, colors };
+  }
+
+  function luminance(hex) {
+    const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  }
+  // WCAG contrast ratio, 1 (none) to 21 (black on white).
+  function contrast(a, b) {
+    const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
+    return (x + 0.05) / (y + 0.05);
+  }
+
+  // CSS custom properties for a theme, including the two the stylesheet can't
+  // work out itself: text colour on the plate, and which way "bright" goes.
+  function themeVars(theme) {
+    const t = normalizeTheme(theme);
+    const c = t.colors;
+    const darkBg = luminance(c.bg) < 0.4;
+    const darker = luminance(c.bg) < luminance(c.text) ? c.bg : c.text;
+    const lighter = darker === c.bg ? c.text : c.bg;
+    const plateText = luminance(c.plate) > 0.3 ? `color-mix(in srgb, ${darker}, black 40%)` : `color-mix(in srgb, ${lighter}, white 40%)`;
+    return {
+      '--t-bg': c.bg, '--t-line': c.line, '--t-text': c.text, '--t-accent': c.accent, '--t-plate': c.plate,
+      '--t-plate-text': plateText,
+      '--t-bright-to': darkBg ? 'white' : 'black',
+    };
+  }
+
+  // Warnings for colours that would be hard to read.
+  function themeWarnings(theme) {
+    const c = normalizeTheme(theme).colors;
+    const out = [];
+    if (contrast(c.text, c.bg) < 4) out.push('The text is hard to read on that background.');
+    if (contrast(c.plate, c.bg) < 1.6) out.push('The highlight colour barely stands out from the background.');
+    if (contrast(c.line, c.bg) < 1.3) out.push('The frames will be almost invisible.');
+    return out;
+  }
+
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { needTarget, ownedOf, isCollected, needTotals, consumeOwned, restoreOwned, searchItems, sellerOffers, formatPrice, parseVersion, compareVersions, MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { THEMES, THEME_KEYS, normalizeTheme, themeVars, themeWarnings, contrast, needTarget, ownedOf, isCollected, needTotals, consumeOwned, restoreOwned, searchItems, sellerOffers, formatPrice, parseVersion, compareVersions, MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });

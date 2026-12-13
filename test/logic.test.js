@@ -441,3 +441,24 @@ console.log('All scan matching tests passed');
   assert.deepStrictEqual(L9.consumeOwned({ a: 3 }, { a: 3 }, { a: 5 }).owned, { a: 3 }, 'a rising need takes nothing');
   console.log('Collected counter tests passed');
 }
+
+// ---------- colour themes ----------
+{
+  const LT = require('../src/logic.js');
+  assert.strictEqual(LT.normalizeTheme(null).id, 'stash', 'no saved theme -> default');
+  assert.strictEqual(LT.normalizeTheme({ id: 'nonsense' }).id, 'stash');
+  assert.deepStrictEqual(LT.normalizeTheme({ id: 'night', colors: { bg: '#ffffff' } }).colors, LT.THEMES.find((t) => t.id === 'night').colors, 'a preset ignores stray colours');
+  const c = LT.normalizeTheme({ id: 'custom', colors: { bg: '#FF0000', text: 'red', line: '#123' } });
+  assert.strictEqual(c.colors.bg, '#ff0000');
+  assert.strictEqual(c.colors.text, LT.THEMES[0].colors.text, 'bad colours fall back to the default');
+  assert.strictEqual(c.colors.line, LT.THEMES[0].colors.line);
+  for (const t of LT.THEMES) {
+    assert.deepStrictEqual(LT.themeWarnings(t), [], `${t.name} is readable`);
+    const v = LT.themeVars(t);
+    for (const k of ['--t-bg', '--t-line', '--t-text', '--t-accent', '--t-plate', '--t-plate-text', '--t-bright-to']) assert.ok(v[k], `${t.id} sets ${k}`);
+  }
+  assert.strictEqual(LT.themeVars({ id: 'arctic' })['--t-bright-to'], 'black', 'light theme brightens towards black');
+  assert.strictEqual(LT.themeVars(null)['--t-bright-to'], 'white');
+  assert.strictEqual(LT.themeWarnings({ id: 'custom', colors: { bg: '#202020', text: '#303030', line: '#3b3f41', accent: '#c2ab78', plate: '#c4c7c3' } }).length, 1, 'unreadable text is flagged');
+  console.log('Theme tests passed');
+}

@@ -934,6 +934,62 @@ function bindDrag() {
   api.onDockPosition((pos) => { $('#set-dock').value = pos; });
 }
 
+// ---------- colour theme ----------
+// Kept in this window's local storage (inside the app's data folder), so it
+// survives restarts and "Reset progress", and goes away on uninstall.
+const THEME_STORE = 'theme';
+const THEME_LABELS = { bg: 'Background', line: 'Frames', text: 'Text', accent: 'Accent', plate: 'Highlight' };
+let theme = loadTheme();
+applyTheme(theme);
+
+function loadTheme() {
+  try { return KeepLogic.normalizeTheme(JSON.parse(localStorage.getItem(THEME_STORE) || 'null')); } catch { return KeepLogic.normalizeTheme(null); }
+}
+
+function applyTheme(t) {
+  const vars = KeepLogic.themeVars(t);
+  for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(k, v);
+}
+
+function setTheme(t) {
+  theme = KeepLogic.normalizeTheme(t);
+  applyTheme(theme);
+  try { localStorage.setItem(THEME_STORE, JSON.stringify(theme)); } catch { /* not saved; still applied */ }
+  syncThemeForm();
+}
+
+function syncThemeForm() {
+  $('#set-theme').value = theme.id;
+  for (const k of KeepLogic.THEME_KEYS) {
+    const input = $(`#theme-${k}`);
+    if (input) input.value = theme.colors[k];
+  }
+  $('#theme-msg').textContent = KeepLogic.themeWarnings(theme).join(' ');
+}
+
+function bindTheme() {
+  const sel = $('#set-theme');
+  sel.replaceChildren(
+    ...KeepLogic.THEMES.map((t) => el('option', { value: t.id, text: t.name })),
+    el('option', { value: 'custom', text: 'Custom' }));
+  const wrap = $('#theme-colors');
+  for (const k of KeepLogic.THEME_KEYS) {
+    const input = el('input', { type: 'color', id: `theme-${k}`, title: THEME_LABELS[k] });
+    // 'input' fires while dragging in the picker: preview live, save on 'change'.
+    input.addEventListener('input', () => {
+      applyTheme({ id: 'custom', colors: { ...theme.colors, [k]: input.value } });
+    });
+    input.addEventListener('change', () => setTheme({ id: 'custom', colors: { ...theme.colors, [k]: input.value } }));
+    wrap.append(el('label', { class: 'theme-color' }, input, el('span', { text: THEME_LABELS[k] })));
+  }
+  sel.addEventListener('change', () => {
+    if (sel.value === 'custom') setTheme({ id: 'custom', colors: theme.colors });
+    else setTheme({ id: sel.value });
+  });
+  $('#btn-theme-reset').addEventListener('click', () => setTheme(null));
+  syncThemeForm();
+}
+
 // ---------- version and updates ----------
 async function bindUpdates() {
   $('#app-version').textContent = await api.getVersion();
@@ -1183,6 +1239,7 @@ async function init() {
   bindHotkeySettings();
   bindDrag();
   bindUpdates();
+  bindTheme();
   const dock = await api.getDock();
   $('#set-dock').value = dock.position;
   if (dock.open) setDocked(true);
