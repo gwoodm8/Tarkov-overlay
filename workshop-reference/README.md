@@ -23,14 +23,23 @@ A fast, searchable reference for machinists, fabricators, apprentices and worksh
 
 Thread geometry, stress areas, Morse taper angles, AWG sizes and torque tables are **calculated** from the standard formulae in `js/data.js`, not typed in by hand, so they stay consistent.
 
-## Using it
+## How it's laid out
 
-- **Open:** double-click `index.html`, or host the folder anywhere that serves static files (GitHub Pages, Netlify, an internal web server, a USB stick).
-- **Search:** type in the top bar, or press `/`. Search filters down to matching table rows, so `M8`, `1/4-20`, `G83` or `MT3` show just those rows. `M8` won't match `M80`, and `M8 x 1.25` matches `M8 × 1.25`. Press Enter to jump to the first result and Esc to clear.
-- **Print or PDF:** every table and section has a **Print** button that prints only that part. Choose *Save as PDF* in the print dialog to download it.
+It's a single HTML file that shows **one view at a time**, not one long scrolling page:
+
+- **Home** (`#home`): an overview, with a card for every section.
+- **A section** (`#tap-drills`, `#speeds` …): only that section's tables and calculators, with an "On this page" row of shortcuts at the top and Previous / Next links at the bottom.
+- **Search results**: appears while you type in the search box.
+
+Navigation uses the URL hash, so the browser's Back and Forward buttons work and every view can be bookmarked or shared. A table id opens its section scrolled to that table, e.g. `index.html#tap-unc`.
+
+- **Sidebar:** on desktop (960 px and wider) it sits on the left. The ☰ button collapses or expands it, and the browser remembers your choice. On phones and tablets in portrait it's hidden; ☰ slides it in, and it closes when you pick a section, tap outside it or press Esc.
+- **Search:** type in the top bar, or press `/`. The results list each matching table row grouped by section and table, e.g. `M8`, `1/4-20`, `G83` or `MT3`. Pick a row to open its section with that row highlighted, or press Enter to open the first result. `M8` won't match `M80`, and `M8 x 1.25` matches `M8 × 1.25`. Clearing the search returns you to where you were.
+- **Print:** **Print section** prints the section you're viewing, without menus, buttons or calculators. Each table also has its own **Print** button. Choose *Save as PDF* in the print dialog to download it.
 - **Copy CSV:** copies a table to the clipboard so you can paste it into a spreadsheet.
 - **Inputs:** calculators accept decimals and fractions (`0.375`, `3/8`, `1-1/4`).
 - **Theme:** dark by default. It switches to light when the device is set to light mode. To force one, add `data-theme="dark"` or `data-theme="light"` to the `<html>` tag.
+- **Hosting:** double-click `index.html`, or put the folder on any static host (GitHub Pages, Netlify, an internal web server, a USB stick). It makes no network requests.
 
 ## Files
 
@@ -39,7 +48,7 @@ index.html        page shell: header, search, hero, footer
 css/styles.css    all styling (colours are CSS variables at the top)
 js/data.js        all reference data and section definitions
 js/calcs.js       calculators
-js/app.js         rendering, search, navigation, print and copy
+js/app.js         view switching (hash routing), sidebar, search, print and copy
 ```
 
 ## Customising
@@ -62,7 +71,7 @@ T('my-table-id', 'Table title',
 
 - `stack: true` turns each row into a card on phones. Use it for text-heavy tables. Numeric tables scroll sideways instead.
 - Cells that look numeric are set in a monospace font automatically.
-- Give each table a unique `id`. It also works as a link anchor (`index.html#tap-unc`).
+- Give each table a unique `id` that doesn't clash with a section id. `index.html#<table-id>` opens the section scrolled to that table.
 
 ### Other block types
 
@@ -86,7 +95,7 @@ C('rpm')                                   // a calculator from js/calcs.js
 }
 ```
 
-The navigation, section chips and search index are built from `WR.sections` automatically.
+The sidebar link, home-page card, Previous / Next links, "On this page" shortcuts and search index are all built from `WR.sections` automatically. The order in the array is the order in the sidebar.
 
 ### Add a calculator
 In `js/calcs.js`, add an entry to `C`:
