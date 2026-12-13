@@ -363,3 +363,17 @@ console.log('All scan matching tests passed');
   assert.strictEqual(L6.formatHotkey('Super+Alt+num5'), 'Alt+Win+Num 5');
   console.log('Hotkey tests passed');
 }
+
+// ---------- maps ----------
+{
+  const L7 = require('../src/logic.js');
+  assert.ok(L7.MAPS.length >= 13, 'every map listed');
+  const names = L7.MAPS.map((m) => m.name);
+  for (const n of ['Customs', 'Factory', 'Ground Zero', 'Interchange', 'Lighthouse', 'Reserve', 'Shoreline', 'Streets of Tarkov', 'The Lab', 'The Labyrinth', 'Woods']) assert.ok(names.includes(n), n);
+  assert.strictEqual(new Set(L7.MAPS.map((m) => m.slug)).size, L7.MAPS.length, 'no duplicate maps');
+  const streets = L7.mapLinks(L7.MAPS.find((m) => m.name === 'Streets of Tarkov'));
+  assert.strictEqual(streets.interactive, 'https://tarkov.dev/map/streets-of-tarkov');
+  assert.strictEqual(streets.wiki, 'https://escapefromtarkov.fandom.com/wiki/Streets_of_Tarkov');
+  for (const m of L7.MAPS) for (const u of Object.values(L7.mapLinks(m))) assert.ok(/^https:\/\/[^\s]+$/.test(u), u);
+  console.log('Maps tests passed');
+}

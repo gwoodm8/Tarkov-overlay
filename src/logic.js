@@ -807,7 +807,34 @@
     return n.replace(/\bSuper\b/, 'Win').replace(/\bnum(\d)\b/, 'Num $1').replace(/\bnum(add|sub|mult|div|dec)\b/, (m, k) => 'Num ' + { add: '+', sub: '-', mult: '*', div: '/', dec: '.' }[k]);
   }
 
+
+  // ---------- maps ----------
+  // Every map, matching the interactive maps on tarkov.dev (December 2026).
+  // `slug` is tarkov.dev's map address; `wiki` the Escape from Tarkov wiki page.
+  const MAPS = [
+    { name: 'Customs', slug: 'customs', short: 'CU' },
+    { name: 'Factory', slug: 'factory', short: 'FA' },
+    { name: 'Ground Zero', slug: 'ground-zero', short: 'GZ' },
+    { name: 'Icebreaker', slug: 'icebreaker', short: 'IB' },
+    { name: 'Interchange', slug: 'interchange', short: 'IC' },
+    { name: 'Lighthouse', slug: 'lighthouse', short: 'LH' },
+    { name: 'Reserve', slug: 'reserve', short: 'RE' },
+    { name: 'Shoreline', slug: 'shoreline', short: 'SH' },
+    { name: 'Streets of Tarkov', slug: 'streets-of-tarkov', short: 'ST' },
+    { name: 'Terminal', slug: 'terminal', short: 'TE' },
+    { name: 'The Lab', slug: 'the-lab', short: 'LA' },
+    { name: 'The Labyrinth', slug: 'the-labyrinth', short: 'LY' },
+    { name: 'Woods', slug: 'woods', short: 'WO' },
+  ];
+
+  function mapLinks(map) {
+    return {
+      interactive: 'https://tarkov.dev/map/' + encodeURIComponent(map.slug),
+      wiki: 'https://escapefromtarkov.fandom.com/wiki/' + encodeURIComponent(map.name.replace(/ /g, '_')),
+    };
+  }
+
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });

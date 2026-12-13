@@ -125,15 +125,15 @@ button.danger:hover { border-color: var(--sell); color: var(--sell); }
 }
 #tabs button {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  padding: 7px 4px 6px;
+  padding: 7px 5px 6px;
   border: 0;
   background: transparent;
   color: #c3c6c3;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
   text-transform: uppercase;
   white-space: nowrap;
   overflow: hidden;
@@ -479,3 +479,42 @@ input[type=range] { accent-color: var(--tab-on); }
 .sell-lines .n { font-weight: 700; }
 .sell-box p { margin: 0; }
 .others { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+
+/* Maps tab */
+#map-list { gap: 3px; }
+.map-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 4px;
+  background: var(--panel);
+  border: 1px solid #45494b;
+}
+.map-card:hover { border-color: var(--line-hi); }
+.map-badge {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  color: var(--text);
+  background: var(--hatch), var(--cell);
+  border: 1px solid #4a4e50;
+}
+.map-name { flex: 1; min-width: 0; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-link {
+  flex: none;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text);
+  text-decoration: none;
+  background: linear-gradient(#25292b, #1a1d1f);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.map-link:hover { border-color: var(--line-hi); color: var(--bright); }
+.map-link.primary { color: #121415; background: linear-gradient(#e1e3df, #b7bab6); border-color: var(--tab-on); font-weight: 700; }
+.map-link.primary:hover { background: linear-gradient(#f0f1ed, #c6c9c5); }

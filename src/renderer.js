@@ -756,6 +756,18 @@ function bindSettings() {
   });
 }
 
+// ---------- maps tab ----------
+function renderMaps() {
+  $('#map-list').replaceChildren(...KeepLogic.MAPS.map((m) => {
+    const links = KeepLogic.mapLinks(m);
+    return el('div', { class: 'map-card' },
+      el('div', { class: 'map-badge', text: m.short }),
+      el('div', { class: 'map-name', text: m.name }),
+      el('a', { class: 'map-link primary', href: links.interactive, target: '_blank', rel: 'noopener', title: links.interactive, text: 'Interactive map ↗' }),
+      el('a', { class: 'map-link', href: links.wiki, target: '_blank', rel: 'noopener', title: links.wiki, text: 'Wiki ↗' }));
+  }));
+}
+
 // ---------- tabs, title bar, hotkeys ----------
 function switchTab(name) {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
@@ -972,6 +984,7 @@ async function init() {
   $('#set-dock').value = dock.position;
   if (dock.open) setDocked(true);
   bindPriceCheck();
+  renderMaps();
   bindChrome();
   bindSettings();
   await loadData(false);
