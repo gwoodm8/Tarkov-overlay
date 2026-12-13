@@ -167,6 +167,34 @@ window.WR = window.WR || {};
   ];
   const sfm = r => r.map(v => Math.round(v * 3.2808 / 5) * 5).join('–');
 
+  /* Drilling surface speeds (m/min) for twist drills. Lower than turning and milling
+   * because the chisel edge cuts at almost zero speed and chips are trapped in the flutes.
+   * ff = feed factor against plain steel; pk = peck depth as a multiple of drill Ø. */
+  WR.drillSpeeds = [
+    { m: 'Aluminium alloys (6061, 6082)', hss: [60, 100], carb: [120, 250], ff: 1.3, pk: 1.5, note: 'Polished flutes and plenty of coolant stop chips welding to the drill.' },
+    { m: 'Free-cutting brass (CZ121, C360)', hss: [45, 75], carb: [100, 200], ff: 1.2, pk: 1.5, note: 'Stone a small flat on the cutting lips (zero rake) so the drill does not grab and pull through.' },
+    { m: 'Bronze (phosphor)', hss: [20, 40], carb: [60, 120], ff: 1.0, pk: 1, note: '' },
+    { m: 'Copper', hss: [25, 45], carb: [60, 120], ff: 1.0, pk: 0.5, note: 'Gummy and stringy: sharp drill, lubricant, frequent pecks.' },
+    { m: 'Grey cast iron', hss: [18, 30], carb: [70, 120], ff: 1.2, pk: 1.5, note: 'Usually dry with air blast. Chips break into powder.' },
+    { m: 'Low-carbon / free-cutting steel (1018, 12L14, 230M07)', hss: [22, 32], carb: [70, 110], ff: 1.0, pk: 1, note: '' },
+    { m: 'Medium-carbon steel (1045, EN8)', hss: [18, 25], carb: [60, 90], ff: 0.9, pk: 1, note: '' },
+    { m: 'Alloy steel, annealed (4140, EN19)', hss: [12, 20], carb: [50, 80], ff: 0.85, pk: 1, note: 'Pre-hardened (28–32 HRC): reduce speed by about 30% and use cobalt or carbide.' },
+    { m: 'Tool steel, annealed (O1, D2)', hss: [8, 14], carb: [40, 60], ff: 0.75, pk: 0.75, note: '' },
+    { m: 'Austenitic stainless (304, 316)', hss: [8, 14], carb: [35, 60], ff: 0.75, pk: 0.5, note: 'Keep the feed up so the drill always cuts: dwelling or rubbing work-hardens the hole. Cobalt drills recommended.' },
+    { m: 'Titanium alloy (Ti-6Al-4V)', hss: [5, 10], carb: [25, 45], ff: 0.7, pk: 0.5, note: 'Low speed, steady feed, flood coolant. Never let the drill rub.' },
+    { m: 'Nickel alloy (Inconel 718)', hss: [3, 6], carb: [15, 25], ff: 0.6, pk: 0.5, note: 'Rigid setup and sharp carbide; HSS wears very quickly.' },
+    { m: 'Acetal, nylon', hss: [30, 60], carb: [60, 120], ff: 1.3, pk: 1, note: 'Clear chips often so they do not melt and weld in the flutes. Holes may close up slightly as they cool.' },
+    { m: 'Acrylic, polycarbonate', hss: [20, 40], carb: [40, 80], ff: 1.0, pk: 0.5, note: 'Use a drill ground to zero rake (or a plastics drill) to stop cracking on breakthrough.' }
+  ];
+  // Deep holes: [depth up to × D, speed factor, feed factor, advice]
+  WR.drillDepth = [
+    [3, 1, 1, 'Standard jobber drill; peck optional'],
+    [4, 0.9, 0.9, 'Peck to clear chips'],
+    [5, 0.8, 0.8, 'Peck often; flood coolant'],
+    [6, 0.7, 0.75, 'Consider a parabolic-flute drill'],
+    [Infinity, 0.6, 0.65, 'Long-series or parabolic drill, through-coolant if available; spot first']
+  ];
+
   /* =====================================================================
    * MATERIALS [name, density g/cm³]
    * ===================================================================== */
@@ -266,6 +294,7 @@ window.WR = window.WR || {};
       summary: 'Fractional, number, letter and metric drills with decimal and metric equivalents. Use the finder for the closest drill in any series.',
       blocks: [
         C('drillfind'),
+        NOTE('Need a spindle speed? The <a href="#calc-drillspeed">drill speed and feed calculator</a> in Speeds &amp; feeds gives RPM, feed and peck depth for any drill and material.'),
         T('drills-frac', 'Fractional drills (1/64″ to 1″)', ['Fraction', 'Inch', 'mm', 'Nearest metric drill'], fracRows),
         T('drills-numlet', 'Number and letter drills', ['Drill', 'Inch', 'mm', 'Nearest metric drill'], numRows,
           { note: 'Number drills run from #80 (smallest) to #1 (largest); letter drills from A to Z continue upward from #1.' }),
@@ -331,10 +360,11 @@ window.WR = window.WR || {};
       ]
     },
     {
-      id: 'speeds', title: 'Speeds & feeds', keywords: 'cutting speed surface speed rpm feed rate chip load feed per tooth sfm hss carbide milling turning drilling',
+      id: 'speeds', title: 'Speeds & feeds', keywords: 'cutting speed surface speed rpm feed rate chip load feed per tooth sfm hss carbide cobalt milling turning drilling drill speed peck',
       summary: 'Starting surface speeds for HSS and carbide, chip loads and feed rates. Start in the lower half of each range and adjust by sound, chip colour and finish.',
       blocks: [
         C('rpm'),
+        C('drillspeed'),
         T('speeds-table', 'Surface speed by material', ['Material', 'HSS m/min', 'Carbide m/min', 'HSS SFM', 'Carbide SFM', 'Notes'],
           WR.speeds.map(s => [s.m, s.hss.join('–'), s.carb.join('–'), sfm(s.hss), sfm(s.carb), s.note || '—']),
           { stack: true, note: 'For turning and milling with uncoated tools. Coated carbide often runs 20–50% faster. Drilling with HSS: use the low end. Reaming: about half the drilling speed.' }),
@@ -351,6 +381,12 @@ window.WR = window.WR || {};
           ['6–10 mm (1/4–3/8″)', '0.10–0.18', '.004–.007'], ['10–16 mm (3/8–5/8″)', '0.15–0.25', '.006–.010'],
           ['16–25 mm (5/8–1″)', '0.20–0.35', '.008–.014']
         ], { note: 'Peck when the hole is deeper than about 3 × D. Carbide drills on a rigid machine can usually take more.' }),
+        T('drill-speeds', 'Drilling surface speed by material', ['Material', 'HSS m/min', 'Carbide m/min', 'HSS SFM', 'Carbide SFM', 'Notes'],
+          WR.drillSpeeds.map(s => [s.m, s.hss.join('–'), s.carb.join('–'), sfm(s.hss), sfm(s.carb), s.note || '—']),
+          { stack: true, note: 'For twist drills, which run slower than turning or milling tools in the same material. Cobalt HSS (HSS-Co) can run about 20% faster than plain HSS. Solid carbide needs a rigid machine and low runout: not for hand drills or worn drill presses.' }),
+        T('drill-depth', 'Deep holes: reduce speed and feed', ['Hole depth', 'Speed', 'Feed', 'Advice'],
+          WR.drillDepth.map(([d, sp, fd, a], i) => [i === 0 ? 'Up to 3 × D' : d === Infinity ? `Over ${WR.drillDepth[i - 1][0]} × D` : `${WR.drillDepth[i - 1][0]}–${d} × D`, Math.round(sp * 100) + '%', Math.round(fd * 100) + '%', a]),
+          { stack: true }),
         T('feeds-turn', 'Turning with carbide inserts (steel)', ['Operation', 'Feed mm/rev', 'Depth of cut mm', 'Feed in/rev'], [
           ['Finishing', '0.05–0.15', '0.2–1.0', '.002–.006'], ['General purpose', '0.15–0.35', '1–4', '.006–.014'], ['Roughing', '0.30–0.60', '3–8', '.012–.024']
         ], { note: 'For finishing, keep the feed below about half the insert nose radius.' }),

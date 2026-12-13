@@ -143,6 +143,79 @@ window.WR = window.WR || {};
     }
   };
 
+  /* ---------- drill speed & feed ---------- */
+  C.drillspeed = {
+    title: 'Drill speed and feed',
+    html: `<div class="fields">
+      ${field('Drill Ø', 'd', '8.5', 'e.g. 8.5, 0.257, 17/64')}
+      ${select('Units', 'u', [['mm', 'mm'], ['in', 'inch']], 'mm')}
+      ${select('Material', 'mat', WR.drillSpeeds.map((s, i) => [i, s.m]), 5)}
+      ${select('Drill type', 'tool', [['hss', 'HSS'], ['co', 'Cobalt HSS (HSS-Co)'], ['carb', 'Solid carbide']], 'hss')}
+      ${field('Hole depth', 'depth', '20', 'optional')}
+      ${field('Spindle max rpm', 'max', '', 'optional')}
+    </div>${out}`,
+    init(root) {
+      // Switching units converts the diameter and depth already entered
+      let unit = 'mm';
+      get(root, 'u').addEventListener('change', () => {
+        const to = get(root, 'u').value; if (to === unit) return;
+        const k = to === 'in' ? 1 / IN : IN;
+        for (const n of ['d', 'depth']) { const v = val(root, n); if (Number.isFinite(v)) get(root, n).value = +(v * k).toFixed(to === 'in' ? 4 : 2); }
+        unit = to;
+      });
+      live(root, () => {
+        const inch = get(root, 'u').value === 'in', k = inch ? IN : 1;
+        const D = val(root, 'd') * k; // mm
+        if (!(D > 0 && D <= 80)) { show(root, hint('Enter a drill diameter (up to 80 mm or about 3 in).')); return; }
+        const s = WR.drillSpeeds[+get(root, 'mat').value], tool = get(root, 'tool').value;
+        const depth = val(root, 'depth') * k, ratio = depth > 0 ? depth / D : 0;
+        const [, sf, ff, advice] = WR.drillDepth.find(r => ratio <= r[0]);
+
+        // Surface speed range, reduced for deep holes
+        const vr = (tool === 'carb' ? s.carb : s.hss.map(v => v * (tool === 'co' ? 1.2 : 1))).map(v => v * sf);
+        const nr = vr.map(v => 1000 * v / (PI * D));
+        // Feed per rev: about 1.2–2% of Ø in plain steel, scaled by material, drill type and depth
+        const fr = [0.012 * D, 0.02 * D].map(x => Math.max(0.005, Math.min(x, 0.45) * s.ff * (tool === 'carb' ? 1.2 : 1) * ff));
+        let n = (nr[0] + nr[1]) / 2;
+        const max = val(root, 'max'), capped = max > 0 && n > max;
+        if (capped) n = max;
+        const f = (fr[0] + fr[1]) / 2, vf = n * f, vc = PI * D * n / 1000;
+
+        const L = inch ? (x, dp = 4) => `${(x / IN).toFixed(dp)} in` : (x, dp = 2) => `${fmt(+x.toFixed(dp))} mm`;
+        const rpm = x => Math.round(x).toLocaleString('en-GB');
+        let h = row('Spindle speed', `${rpm(n)} rpm <small>range ${rpm(nr[0])}–${rpm(nr[1])} rpm</small>`, true) +
+          row('Feed rate', inch ? `${fmt(vf / IN, 3)} in/min <small>${fmt(vf, 3)} mm/min</small>` : `${fmt(vf, 3)} mm/min <small>${fmt(vf / IN, 3)} in/min</small>`, true) +
+          row('Feed per rev', inch ? `${(f / IN).toFixed(4)} in/rev <small>range ${(fr[0] / IN).toFixed(4)}–${(fr[1] / IN).toFixed(4)}</small>`
+            : `${f.toFixed(3)} mm/rev <small>range ${fr[0].toFixed(3)}–${fr[1].toFixed(3)}</small>`) +
+          row('Surface speed', `${fmt(vc, 3)} m/min <small>${Math.round(vc * 3.2808)} SFM</small>`);
+        const pk = D * s.pk;
+        if (depth > 0) {
+          const t = (depth + 0.3 * D + 1) / vf * 60; // + 118° point length and 1 mm approach
+          h += row('Depth', `${fmt(ratio, 2)} × D`) +
+            row('Drilling time per hole', t < 90 ? `${fmt(t, 2)} s` : `${fmt(t / 60, 2)} min`);
+          if (ratio > 3) h += row('Peck depth', L(pk));
+        }
+        // Suggested canned cycle, in the units the user chose
+        if (depth > 0) {
+          const z = inch ? (depth / IN).toFixed(4) : fmt(+depth.toFixed(2)), r = inch ? '0.1' : '2.';
+          const fv = inch ? (vf / IN).toFixed(2) : Math.round(vf);
+          const cyc = ratio > 3 ? `G98 G83 Z-${z} R${r} Q${inch ? (pk / IN).toFixed(3) : fmt(+pk.toFixed(1))} F${fv}` : `G98 G81 Z-${z} R${r} F${fv}`;
+          h += `<pre class="gline"><code>S${Math.round(n)} M03\n${cyc}</code></pre>`;
+        }
+        const notes = [];
+        if (ratio > 3) notes.push(`${advice}. Speed and feed are reduced to ${Math.round(sf * 100)}% and ${Math.round(ff * 100)}% for this depth.`);
+        if (capped) notes.push('Spindle speed is capped at your machine’s maximum; the feed per rev is kept, so the feed rate drops with it.');
+        if (D < 3) notes.push('Small drills break easily: peck often and feed gently by hand on manual machines.');
+        if (D > 13 && tool !== 'carb') notes.push('Above about 13 mm (1/2″), drill a pilot hole slightly larger than the web of the big drill first.');
+        if (tool === 'carb') notes.push('Solid carbide needs a rigid machine and runout under 0.02 mm. Not for hand drills or worn drill presses.');
+        if (s.note) notes.push(esc(s.note));
+        h += notes.map(hint).join('');
+        h += hint('Starting values: adjust by chip shape, sound and drill wear. Always check the drill maker’s data.');
+        show(root, h);
+      });
+    }
+  };
+
   /* ---------- nearest drill ---------- */
   C.drillfind = {
     title: 'Nearest drill finder',

@@ -302,3 +302,7 @@ tr.flash td { animation: flash 2.4s ease-out; }
 @media print {
   .view:not([hidden]) .pager, .jump, .crumb, .results, .cards, .cards-h, #home { display: none !important; }
 }
+
+/* drill calculator: suggested canned cycle */
+.out pre.gline { margin-top: 10px; font-size: 14px; background: var(--panel); }
+.calc[data-calc="drillspeed"] .f:nth-child(3), .calc[data-calc="rpm"] .f:nth-child(2) { grid-column: span 2; }

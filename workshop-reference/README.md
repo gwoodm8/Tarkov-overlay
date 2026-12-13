@@ -10,7 +10,7 @@ A fast, searchable reference for machinists, fabricators, apprentices and worksh
 | Drill sizes | Fractional, number, letter and metric drills, with equivalents | Nearest drill in any series |
 | Tap drill charts | Metric coarse and fine (with ISO 273 clearance holes), UNC, UNF, BSP (G and Rc), NPT | Tap drill for any thread percentage |
 | Thread data | Thread forms, basic dimensions and stress areas for metric, UNC, UNF and BSP | — |
-| Speeds & feeds | Surface speeds for HSS and carbide, chip loads, drill and turning feeds, formulae | RPM and feed rate, with material presets |
+| Speeds & feeds | Surface speeds for HSS and carbide, chip loads, drilling speeds, deep-hole reductions, drill and turning feeds, formulae | RPM and feed rate with material presets; drill speed and feed (RPM, feed, peck depth, cycle time and a G81/G83 line for any drill, material and depth) |
 | Geometry & trig | Workshop formulae | Right triangle, bolt-hole circle, sine bar |
 | Keys & keyways | ISO 773 / DIN 6885 metric keys, ANSI B17.1 inch keys | — |
 | Weights & densities | 40 materials, steel bar weights | Weight of bar, tube and plate |
@@ -117,7 +117,7 @@ C.mycalc = {
 Then put `C('mycalc')` in a section's blocks. The helpers `field`, `select`, `val`, `row`, `fmt`, `hint` and `show` are defined at the top of `calcs.js`.
 
 ### Change preset data
-- Speeds: `WR.speeds` (surface speed ranges in m/min; SFM is calculated).
+- Speeds: `WR.speeds` for turning and milling, `WR.drillSpeeds` for drilling (surface speed ranges in m/min, a feed factor `ff` and a peck factor `pk`), and `WR.drillDepth` for the deep-hole reductions. SFM is calculated.
 - Materials and densities: `WR.materials` (used by the density table and the weight calculator).
 - Bolt classes and proof strengths: `WR.classes` (used by the torque tables and calculator).
 
