@@ -101,9 +101,10 @@ Needs the same as the screen scan: Borderless mode and the game in English. If i
 
 The easy way is to let GitHub build it on Windows:
 
-1. Raise `"version"` in `package.json` (for example to `1.1.0`) and commit.
-2. Push a matching tag: `git tag v1.1.0` then `git push origin v1.1.0`.
-3. The **Build Windows installer** workflow (Actions tab) runs the tests, builds the Setup and portable exes, installs and starts the app on a Windows machine to check it works, then publishes a Release with both exes attached. It takes about 10 minutes. You can also start it by hand from the Actions tab (**Run workflow**); the exes are then under the run's *Artifacts* instead of a Release.
+1. Raise `"version"` in `package.json` (for example from `1.0.0` to `1.1.0`), commit and push to `main`.
+2. The **Build Windows installer** workflow (Actions tab) runs the tests, builds the Setup and portable exes, installs and starts the app on a Windows machine to check it works, then publishes a **Release** called `v1.1.0` with both exes attached. It takes about 10 minutes.
+
+A push that doesn't change `package.json` doesn't start a build. You can also start one by hand from the Actions tab (**Run workflow**); if that version already has a Release, the exes are only under the run's *Artifacts*.
 
 To build on your own Windows PC instead:
 
