@@ -462,3 +462,39 @@ console.log('All scan matching tests passed');
   assert.strictEqual(LT.themeWarnings({ id: 'custom', colors: { bg: '#202020', text: '#303030', line: '#3b3f41', accent: '#c2ab78', plate: '#c4c7c3' } }).length, 1, 'unreadable text is flagged');
   console.log('Theme tests passed');
 }
+
+// ---------- tidying downloaded data ----------
+{
+  const LC = require('../src/logic.js');
+  const fixture = require('./fixture.json');
+  const raw = fixture.data || fixture;
+  const same = LC.cleanGameData(raw);
+  assert.strictEqual(same.dropped, 0, 'good data loses nothing');
+  assert.deepStrictEqual(LC.buildNeeds(same.data, LC.normalizeProgress(null)), LC.buildNeeds(raw, LC.normalizeProgress(null)));
+
+  const broken = {
+    extra: 'kept',
+    tasks: [
+      raw.tasks[0],
+      null,
+      { id: 'x' },
+      { ...raw.tasks[0], id: 'odd', trader: null, objectives: 'nope', taskRequirements: [{ task: null }] },
+    ],
+    hideoutStations: [
+      { id: 's', name: 'Odd', levels: 42 },
+      { id: 's2', name: 'Half', levels: [null, { level: 1, itemRequirements: [{ count: 2, item: null }, { count: 1, item: { id: 'b', name: 'Bolts' } }] }] },
+    ],
+  };
+  const c = LC.cleanGameData(broken);
+  assert.strictEqual(c.data.extra, 'kept', 'other fields pass through');
+  assert.deepStrictEqual(c.data.tasks.map((t) => t.id), [raw.tasks[0].id, 'odd'], 'only the unusable quests go');
+  assert.deepStrictEqual(c.data.tasks[1].objectives, []);
+  assert.strictEqual(c.data.tasks[1].trader.name, 'Unknown trader');
+  assert.deepStrictEqual(c.data.hideoutStations[0].levels, []);
+  assert.deepStrictEqual(c.data.hideoutStations[1].levels[0].itemRequirements.map((r) => r.item.id), ['b']);
+  assert.ok(c.dropped >= 5);
+  const needs = LC.buildNeeds(c.data, LC.normalizeProgress(null));
+  assert.ok(Array.isArray(needs) && needs.some((r) => r.item.id === 'b'), 'the app still works out what it can');
+  assert.deepStrictEqual(LC.cleanGameData(null).data.tasks, [], 'nothing at all is handled too');
+  console.log('Data tidy-up tests passed');
+}

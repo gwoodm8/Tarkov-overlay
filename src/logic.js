@@ -956,6 +956,44 @@
   }
 
 
+
+  // ---------- tidy downloaded data ----------
+  // tarkov.dev changes now and then. Rather than let one odd quest or module
+  // break everything, drop just the broken bits and keep the rest.
+  const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+  const hasId = (v) => isObj(v) && (typeof v.id === 'string' || typeof v.id === 'number');
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const named = (v) => hasId(v) && typeof v.name === 'string';
+  const goodItem = (it) => named(it);
+  const goodReq = (r) => isObj(r) && goodItem(r.item) && Number.isFinite(Number(r.count));
+
+  function cleanGameData(data) {
+    let dropped = 0;
+    const keep = (list, ok) => {
+      const all = arr(list);
+      const out = all.filter(ok);
+      dropped += all.length - out.length;
+      return out;
+    };
+    const tasks = keep(data && data.tasks, named).map((t) => ({
+      ...t,
+      trader: isObj(t.trader) && typeof t.trader.name === 'string' ? t.trader : { name: 'Unknown trader' },
+      taskRequirements: keep(t.taskRequirements, (r) => isObj(r) && hasId(r.task)),
+      objectives: keep(t.objectives, isObj).map((o) => ({ ...o, items: keep(o.items, goodItem) })),
+    }));
+    const hideoutStations = keep(data && data.hideoutStations, named).map((st) => ({
+      ...st,
+      levels: keep(st.levels, (l) => isObj(l) && Number.isFinite(Number(l.level))).map((l) => ({
+        ...l,
+        itemRequirements: keep(l.itemRequirements, goodReq),
+        stationLevelRequirements: keep(l.stationLevelRequirements, (r) => isObj(r) && hasId(r.station)),
+        traderRequirements: keep(l.traderRequirements, isObj),
+        skillRequirements: keep(l.skillRequirements, isObj),
+      })),
+    }));
+    return { data: { ...(isObj(data) ? data : {}), tasks, hideoutStations }, dropped };
+  }
+
   // ---------- colour themes ----------
   // Five colours make a theme; the stylesheet mixes every other shade from them.
   const THEME_KEYS = ['bg', 'line', 'text', 'accent', 'plate'];
@@ -1021,5 +1059,5 @@
 
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { THEMES, THEME_KEYS, normalizeTheme, themeVars, themeWarnings, contrast, needTarget, ownedOf, isCollected, needTotals, consumeOwned, restoreOwned, searchItems, sellerOffers, formatPrice, parseVersion, compareVersions, MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { cleanGameData, THEMES, THEME_KEYS, normalizeTheme, themeVars, themeWarnings, contrast, needTarget, ownedOf, isCollected, needTotals, consumeOwned, restoreOwned, searchItems, sellerOffers, formatPrice, parseVersion, compareVersions, MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });

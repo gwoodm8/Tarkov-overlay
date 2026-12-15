@@ -36,7 +36,14 @@ function saveProgress() {
 }
 
 function recompute() {
-  needs = gameData ? KeepLogic.buildNeeds(gameData, progress) : [];
+  try {
+    const list = gameData ? KeepLogic.buildNeeds(gameData, progress) : [];
+    needs = Array.isArray(list) ? list : [];
+  } catch (err) {
+    console.error('Working out the needed items failed:', err);
+    needs = [];
+    setStatus(`Couldn't work out which items you need: ${err.message || err}. Your progress is safe.`, true);
+  }
   renderSearch();
   renderKeep();
 }
@@ -700,9 +707,9 @@ function upgradeConfirmation(s, plan, nextLevel) {
       el('span', { class: 'small', text: 'Upgrade the modules one at a time instead.' })));
   }
 
-  const needs = el('div', { class: 'chain-needs' }, el('b', { text: 'In total you need:' }));
+  const totals = el('div', { class: 'chain-needs' }, el('b', { text: 'In total you need:' }));
   if (plan.items.length || plan.money.length) {
-    needs.append(el('ul', { class: 'reqs' },
+    totals.append(el('ul', { class: 'reqs' },
       plan.items.map((r) => {
         const keep = needs.find((n) => n.item.id === r.item.id);
         return el('li', { class: 'req item-req', title: r.item.name },
@@ -712,15 +719,15 @@ function upgradeConfirmation(s, plan, nextLevel) {
       plan.money.map((r) => el('li', { class: 'req item-req' },
         icon(r.item, 'req-icon'), el('span', { class: 'what', text: r.item.name }), el('span', { class: 'n', text: r.count.toLocaleString() })))));
   } else {
-    needs.append(el('p', { class: 'muted small', text: 'No items.' }));
+    totals.append(el('p', { class: 'muted small', text: 'No items.' }));
   }
   const checks = [
     ...plan.traders.map((t) => `${t.name} ${t.requirementType === 'reputation' ? 'reputation' : 'loyalty level'} ${t.value}`),
     ...plan.skills.map((k) => `${k.name} skill level ${k.level}`),
   ];
-  if (checks.length) needs.append(el('p', { class: 'small', text: 'Also check: ' + checks.join(', ') + '.' }));
-  if (plan.buildTime) needs.append(el('p', { class: 'muted small', text: `Total build time: ${formatDuration(plan.buildTime)}` }));
-  box.append(needs);
+  if (checks.length) totals.append(el('p', { class: 'small', text: 'Also check: ' + checks.join(', ') + '.' }));
+  if (plan.buildTime) totals.append(el('p', { class: 'muted small', text: `Total build time: ${formatDuration(plan.buildTime)}` }));
+  box.append(totals);
 
   box.append(el('p', { class: 'muted small', text: "The overlay can't see your stash, so it can't tell what you already have. Confirm once you've built these in game." }));
   box.append(el('div', { class: 'actions' },
@@ -1199,6 +1206,39 @@ function showNoData() {
   for (const id of ['#search-results', '#keep-list', '#quest-list', '#hideout-list']) $(id).replaceChildren(msg());
 }
 
+// ---------- drawing safety net ----------
+// A mistake while drawing one tab must not blank the others, wipe the loaded
+// data, or be reported as "could not load game data".
+function guardRender(name, boxSel, fn, recover) {
+  return function guardedRender(...args) {
+    try {
+      return fn.apply(this, args);
+    } catch (err) {
+      console.error(`Drawing the ${name} failed:`, err);
+      let last = err;
+      if (recover && recover()) {
+        try { return fn.apply(this, args); } catch (err2) { last = err2; console.error(err2); }
+      }
+      const box = $(boxSel);
+      if (box) {
+        box.replaceChildren(el('div', { class: 'verdict', text: `Something went wrong showing the ${name}: ${last.message || last}. Your progress is safe. Try ⚙ Settings → Refresh game data, or check for an update.` }));
+      }
+      return undefined;
+    }
+  };
+}
+/* eslint-disable no-func-assign */
+renderSearch = guardRender('search results', '#search-results', renderSearch);
+renderKeep = guardRender('keep list', '#keep-list', renderKeep);
+renderQuests = guardRender('quests', '#quest-list', renderQuests);
+// If an open upgrade plan is what failed, close it and show the plain hideout.
+renderHideout = guardRender('hideout', '#hideout-list', renderHideout, () => {
+  if (confirmStation == null) return false;
+  confirmStation = null;
+  return true;
+});
+/* eslint-enable no-func-assign */
+
 async function loadData(force) {
   clearTimeout(retryTimer);
   setStatus(force ? 'Refreshing game data from tarkov.dev…' : 'Loading game data…');
@@ -1207,15 +1247,14 @@ async function loadData(force) {
     if (!res || !res.data || !Array.isArray(res.data.tasks) || !Array.isArray(res.data.hideoutStations)) {
       throw new Error('the data came back empty');
     }
-    gameData = res.data;
+    const cleaned = KeepLogic.cleanGameData(res.data);
+    if (cleaned.dropped) console.warn(`Skipped ${cleaned.dropped} malformed entries in the game data`);
+    gameData = cleaned.data;
     dataError = null;
     retryCount = 0;
     const when = new Date(res.fetchedAt).toLocaleString();
     setStatus(res.warning ? `${res.warning} (data from ${when})` : '', !!res.warning && !res.warning.startsWith('Note:'));
     renderDataInfo(res);
-    recompute();
-    renderQuests();
-    renderHideout();
   } catch (err) {
     const msg = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '').replace(/\.+$/, '');
     dataError = msg;
@@ -1226,7 +1265,11 @@ async function loadData(force) {
     setStatus(`Could not load game data: ${msg}. Trying again automatically in ${mins} minute${mins === 1 ? '' : 's'}.`, true);
     renderDataInfo(null);
     showNoData();
+    return;
   }
+  recompute();
+  renderQuests();
+  renderHideout();
 }
 
 async function init() {

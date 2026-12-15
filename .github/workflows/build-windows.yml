@@ -73,6 +73,8 @@ jobs:
           $data = Join-Path $env:APPDATA 'Tarkov Keep Overlay'
           $report += "Data folder %APPDATA%\Tarkov Keep Overlay: $(Test-Path $data)"
           if (Test-Path $data) { $report += "Data files: " + ((Get-ChildItem $data -File | Select-Object -ExpandProperty Name) -join ', ') }
+          $cache = Join-Path $data 'cache-regular.json'
+          if (Test-Path $cache) { $report += (node test/check-live-data.js $cache) } else { $report += 'Live data: not downloaded' }
           Get-Process | Where-Object { $_.Path -like "$dir*" } | Stop-Process -Force
           Start-Sleep -Seconds 3
           $un = Get-ChildItem $dir -Filter 'Uninstall*.exe' | Select-Object -First 1
