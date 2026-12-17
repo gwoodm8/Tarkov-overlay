@@ -1,0 +1,28 @@
+Build: main @ 2f48f8ab955573245d55e6ef929e80745dfd5256
+Version: 1.0.7 (new release: true)
+Result: success
+Date: Thu Dec 17 01:08:40 UTC 2026
+
+Installer: Tarkov-Keep-Overlay-Setup-1.0.7.exe (127.8 MB)
+Installed exe: True
+Start Menu shortcut: True
+Desktop shortcut: True
+App still running after 20 s: True
+Data folder %APPDATA%\Tarkov Keep Overlay: True
+Data files: cache-regular.json, declarative_performance_observer.db, declarative_performance_observer.db-journal, DIPS, DIPS-wal, last-api-response.txt, Local State, lockfile, Preferences, window.json
+PVP hideout modules: Air Filtering Unit (1 levels), Bitcoin Farm (3 levels), Booze Generator (1 levels), Cultist Circle (1 levels), Defective Wall (6 levels), Gear Rack (3 levels), Generator (3 levels), Gym (1 levels), Hall of Fame (3 levels), Heating (3 levels), Illumination (3 levels), Intelligence Center (3 levels), Lavatory (3 levels), Library (1 levels), Medstation (3 levels), Nutrition Unit (3 levels), Rest Space (3 levels), Scav Case (1 levels), Security (3 levels), Shooting Range (3 levels), Solar Power (1 levels), Stash (4 levels), Vents (3 levels), Water Collector (3 levels), Weapon Rack (3 levels), Workbench (3 levels)
+PVP live data: 506 quests, 26 hideout modules, 339 needed items, 0 malformed entries skipped: OK
+PVE hideout modules: Air Filtering Unit (1 levels), Bitcoin Farm (3 levels), Booze Generator (1 levels), Cultist Circle (1 levels), Defective Wall (6 levels), Gear Rack (3 levels), Generator (3 levels), Gym (1 levels), Hall of Fame (3 levels), Heating (3 levels), Illumination (3 levels), Intelligence Center (3 levels), Lavatory (3 levels), Library (1 levels), Medstation (3 levels), Nutrition Unit (3 levels), Rest Space (3 levels), Scav Case (1 levels), Security (3 levels), Shooting Range (3 levels), Solar Power (1 levels), Stash (4 levels), Vents (3 levels), Water Collector (3 levels), Weapon Rack (3 levels), Workbench (3 levels)
+PVE live data: 502 quests, 26 hideout modules, 337 needed items, 0 malformed entries skipped: OK
+PVE raw file: 26 modules; not shown: none
+REGULAR hideout modules: Air Filtering Unit (1 levels), Bitcoin Farm (3 levels), Booze Generator (1 levels), Cultist Circle (1 levels), Defective Wall (6 levels), Gear Rack (3 levels), Generator (3 levels), Gym (1 levels), Hall of Fame (3 levels), Heating (3 levels), Illumination (3 levels), Intelligence Center (3 levels), Lavatory (3 levels), Library (1 levels), Medstation (3 levels), Nutrition Unit (3 levels), Rest Space (3 levels), Scav Case (1 levels), Security (3 levels), Shooting Range (3 levels), Solar Power (1 levels), Stash (4 levels), Vents (3 levels), Water Collector (3 levels), Weapon Rack (3 levels), Workbench (3 levels)
+REGULAR live data: 506 quests, 26 hideout modules, 339 needed items, 0 malformed entries skipped: OK
+REGULAR raw file: 26 modules; not shown: none
+After uninstall: exe gone True, Start Menu shortcut gone True, desktop shortcut gone True, data folder removed True
+Fresh install had no progress.json: True
+npm start folder left alone: True
+
+-rwxr-xr-x 1 runneradmin 197121 118985865 Dec 17 01:07 ../dist/Tarkov-Keep-Overlay-Portable-1.0.7.exe
+-rwxr-xr-x 1 runneradmin 197121 134047587 Dec 17 01:05 ../dist/Tarkov-Keep-Overlay-Setup-1.0.7.exe
+98748c54660ce44daf919940276fc6fdf1d5ff32bd478e476a3daea35740ccfe *../dist/Tarkov-Keep-Overlay-Portable-1.0.7.exe
+a810cca5f133b52c0c85c0133211a60d6b9f3d0d27484fc677dda66d0207bb5f *../dist/Tarkov-Keep-Overlay-Setup-1.0.7.exe
