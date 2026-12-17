@@ -633,3 +633,7 @@ input[type=range] { accent-color: var(--tab-on); }
 .theme-color input[type=color]::-webkit-color-swatch-wrapper { padding: 2px; }
 .theme-color input[type=color]::-webkit-color-swatch { border: none; }
 #theme-msg { color: var(--accent); }
+
+/* counter on the price-check card */
+.price-count { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 3px; }
+.price-count .muted { font-size: 11px; }

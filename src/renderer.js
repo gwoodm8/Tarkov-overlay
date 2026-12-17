@@ -308,7 +308,9 @@ function priceCard(item, others) {
       el('ul', null, rows.map((r) => el('li', null,
         r.group ? `Counts toward ${r.item.name} ` : '',
         el('span', { class: 'n', text: '×' + countText(r) }),
-        el('span', { class: 'muted', text: ' for ' + r.entries.map((e) => e.kind === 'hideout' ? `${e.label} ${e.sub.toLowerCase()}` : e.label).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join(', ') + (r.entries.length > 3 ? '…' : '') }))))));
+        el('span', { class: 'muted', text: ' for ' + r.entries.map((e) => e.kind === 'hideout' ? `${e.label} ${e.sub.toLowerCase()}` : e.label).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join(', ') + (r.entries.length > 3 ? '…' : '') }),
+        // The same counter as the Keep list: change it here and it changes everywhere.
+        el('div', { class: 'price-count' }, el('span', { class: 'muted', text: r.group ? 'You have (any of these):' : 'You have:' }), counter(r)))))));
   } else {
     card.append(el('div', { class: 'verdict-sell', text: 'Not needed for your remaining quests or hideout: safe to sell.' }));
   }
