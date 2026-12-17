@@ -11,6 +11,7 @@ try {
   const { data, dropped } = L.cleanGameData(raw);
   const needs = L.buildNeeds(data, L.normalizeProgress(null));
   const ok = Array.isArray(needs) && data.tasks.length > 0 && data.hideoutStations.length > 0;
+  console.log('Hideout modules: ' + data.hideoutStations.map((st) => `${st.name} (${st.levels.length} levels)`).sort().join(', '));
   console.log(`Live data: ${data.tasks.length} quests, ${data.hideoutStations.length} hideout modules, ${needs.length} needed items, ${dropped} malformed entries skipped: ${ok ? 'OK' : 'PROBLEM'}`);
 } catch (err) {
   console.log(`Live data check failed: ${err.message}`);
