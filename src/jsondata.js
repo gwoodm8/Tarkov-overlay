@@ -4,6 +4,7 @@
 // by ID and keeps text in a separate English file, so this module joins them
 // back into the same shape the rest of the app gets from the GraphQL API.
 const { JSONPath } = require('jsonpath-plus');
+const { objectivePlaces } = require('./logic.js');
 
 const BASE_URL = process.env.TKO_JSON_URL || 'https://json.tarkov.dev/';
 
@@ -83,7 +84,8 @@ function convertTasks(tasksData, traders, item) {
       trader: { name: (traders[traderId] && traders[traderId].name) || (t.trader && t.trader.name) || '' },
       taskRequirements: (t.taskRequirements || []).map((r) => ({ task: { id: idOf(r.task) }, status: r.status || [] })),
       objectives: (t.objectives || []).map((o) => {
-        const out = { id: o.id, type: o.type, optional: !!o.optional };
+        // Description and where on which map (for the Quests and Maps tabs).
+        const out = { id: o.id, type: o.type, optional: !!o.optional, ...objectivePlaces(o) };
         if (Array.isArray(o.items) || o.item) {
           const refs = Array.isArray(o.items) && o.items.length ? o.items : o.item ? [o.item] : [];
           out.items = refs.map(item).filter(Boolean);
@@ -130,11 +132,12 @@ function convertHideout(hideoutData, traders, item) {
 // Returns { tasks, hideoutStations } in the GraphQL API's shape.
 async function fetchFromJson(gameMode, onDebug) {
   const mode = gameMode === 'pve' ? 'pve' : 'regular';
-  const [tasksData, hideoutData, itemsData, tradersRaw] = await Promise.all([
+  const [tasksData, hideoutData, itemsData, tradersRaw, mapsRaw] = await Promise.all([
     getTranslated(`${mode}/tasks`, onDebug),
     getTranslated(`${mode}/hideout`, onDebug),
     getTranslated(`${mode}/items`, onDebug),
     getTranslated(`${mode}/traders`, onDebug).catch(() => ({})),
+    getTranslated(`${mode}/maps`, onDebug).catch(() => ({})),
   ]);
   const tradersList = values(tradersRaw.traders || tradersRaw);
   const traders = Object.fromEntries(tradersList.filter((t) => t && t.id).map((t) => [t.id, t]));
@@ -151,7 +154,10 @@ async function fetchFromJson(gameMode, onDebug) {
   const itemObjectives = tasks.flatMap((t) => t.objectives).filter((o) => o.items && o.items.length);
   const namedItems = itemObjectives.filter((o) => !looksLikeKey(o.items[0].name)).length;
   if (!itemObjectives.length || namedItems < itemObjectives.length / 2) throw new Error('json.tarkov.dev item names could not be read');
-  return { tasks, hideoutStations, ...priceData(itemsData, traders, tasks) };
+  const maps = values(mapsRaw.maps || mapsRaw)
+    .filter((m) => m && m.id && typeof m.normalizedName === 'string')
+    .map((m) => ({ id: m.id, name: typeof m.name === 'string' ? m.name : m.normalizedName, normalizedName: m.normalizedName }));
+  return { tasks, hideoutStations, maps, ...priceData(itemsData, traders, tasks) };
 }
 
 // Prices for every item, for the price check. Kept small: only what the

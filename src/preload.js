@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('overlay', {
   getData: (gameMode, force) => ipcRenderer.invoke('get-data', gameMode, force),
+  getMapDefs: (force) => ipcRenderer.invoke('get-map-defs', force),
+  getMapSvg: (url) => ipcRenderer.invoke('get-map-svg', url),
   getProgress: () => ipcRenderer.invoke('get-progress'),
   saveProgress: (p) => ipcRenderer.invoke('save-progress', p),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
@@ -14,6 +16,9 @@ contextBridge.exposeInMainWorld('overlay', {
   dragMove: () => ipcRenderer.send('drag-move'),
   dragEnd: () => ipcRenderer.send('drag-end'),
   onDockPosition: (fn) => ipcRenderer.on('dock-position', (_e, p) => fn(p)),
+  getUpdateState: () => ipcRenderer.invoke('get-update-state'),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+  onUpdateState: (cb) => ipcRenderer.on('update-state', (_e, st) => cb(st)),
   getVersion: () => ipcRenderer.invoke('get-version'),
   checkUpdates: () => ipcRenderer.invoke('check-updates'),
   openUrl: (url) => ipcRenderer.invoke('open-url', url),

@@ -957,6 +957,134 @@
 
 
 
+
+  // ---------- quest locations and maps ----------
+  // tarkov.dev gives quest spots in game coordinates (x, y = height, z) on a
+  // map identified by its id. Some maps have variants that share one drawing.
+  const MAP_ALIASES = { 'night-factory': 'factory', 'ground-zero-21': 'ground-zero', 'ground-zero-tutorial': 'ground-zero' };
+  const mapKeyFor = (normalizedName) => MAP_ALIASES[normalizedName] || normalizedName;
+
+  const refId = (v) => (v && typeof v === 'object' ? v.id : v) || null;
+  const coord = (n) => (n == null || n === '' || !Number.isFinite(Number(n)) ? null : Math.round(Number(n) * 10) / 10);
+  const point = (p) => (p && coord(p.x) != null && coord(p.z) != null ? { x: coord(p.x), y: coord(p.y) || 0, z: coord(p.z) } : null);
+  const list = (v) => (Array.isArray(v) ? v : []);
+
+  // The where-and-what of one objective, the same whether it came from the
+  // json files or the GraphQL API. Kept small: it's saved in the cache.
+  function objectivePlaces(o) {
+    if (!o || typeof o !== 'object') return { description: '', maps: [], zones: [], spots: [] };
+    const zones = list(o.zones).map((z) => {
+      const map = refId(z && z.map);
+      const p = point(z && z.position);
+      if (!map || !p) return null;
+      return { map, ...p, outline: list(z.outline).map(point).filter(Boolean).map((q) => [q.x, q.z]) };
+    }).filter(Boolean);
+    const spots = list(o.possibleLocations).flatMap((l) => {
+      const map = refId(l && l.map);
+      return map ? list(l.positions).map(point).filter(Boolean).map((p) => ({ map, ...p })) : [];
+    });
+    const maps = Array.from(new Set([...list(o.maps).map(refId).filter(Boolean), ...zones.map((z) => z.map), ...spots.map((x) => x.map)]));
+    const out = { description: typeof o.description === 'string' ? o.description : '', maps, zones, spots };
+    if (o.questItem && typeof o.questItem.name === 'string') out.questItem = o.questItem.name;
+    return out;
+  }
+
+  // tarkov.dev's maps.json -> just what the overlay needs to draw each map.
+  function trimMapDefs(raw) {
+    const out = {};
+    for (const group of list(raw)) {
+      for (const m of list(group && group.maps)) {
+        if (!m || m.projection !== 'interactive' || !Array.isArray(m.bounds) || !Array.isArray(m.transform)) continue;
+        if (!m.svgPath && !m.tilePath) continue;
+        out[m.key] = {
+          key: m.key,
+          svgPath: m.svgPath || null,
+          svgLayer: m.svgLayer || null,
+          svgBounds: m.svgBounds || null,
+          tilePath: m.tilePath || null,
+          tileSize: m.tileSize || 256,
+          minZoom: m.minZoom || 1,
+          maxZoom: m.maxZoom || 6,
+          transform: m.transform,
+          coordinateRotation: m.coordinateRotation || 0,
+          bounds: m.bounds,
+          labels: list(m.labels).filter((l) => l && Array.isArray(l.position) && typeof l.text === 'string')
+            .map((l) => ({ x: l.position[0], z: l.position[1], text: l.text, size: l.size || 100, rotation: l.rotation || 0 })),
+        };
+      }
+    }
+    return out;
+  }
+
+  // Game (x, z) -> map pixels at zoom 0, exactly as tarkov.dev's map does it
+  // (a Leaflet CRS with the map's rotation, scale and offset).
+  function mapProjector(def) {
+    const [sx, mx, sz, mz] = def.transform;
+    const rad = ((def.coordinateRotation || 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const project = (x, z) => {
+      const rx = x * cos - z * sin;
+      const rz = x * sin + z * cos;
+      return { x: sx * rx + mx, y: -sz * rz + mz };
+    };
+    // A bounds pair [[x, z], [x, z]] -> the rectangle it covers on screen.
+    const rectOf = (b) => {
+      const xs = [b[0][0], b[1][0]];
+      const zs = [b[0][1], b[1][1]];
+      const nw = project(Math.min(...xs), Math.max(...zs));
+      const se = project(Math.max(...xs), Math.min(...zs));
+      return { left: Math.min(nw.x, se.x), top: Math.min(nw.y, se.y), right: Math.max(nw.x, se.x), bottom: Math.max(nw.y, se.y) };
+    };
+    const b = def.bounds;
+    const inBounds = (x, z) => x >= Math.min(b[0][0], b[1][0]) && x <= Math.max(b[0][0], b[1][0]) && z >= Math.min(b[0][1], b[1][1]) && z <= Math.max(b[0][1], b[1][1]);
+    return { project, rectOf, rect: rectOf(b), imageRect: rectOf(def.svgBounds || b), inBounds };
+  }
+
+  // Can this quest be taken now? Not done, right faction, and every quest it
+  // needs finished first is done.
+  function questIsAvailable(task, progress) {
+    if (!task || progress.completedTasks[task.id]) return false;
+    const f = task.factionName;
+    if (progress.faction !== 'Any' && f && f !== 'Any' && f !== progress.faction) return false;
+    return list(task.taskRequirements).every((r) => {
+      const id = r && r.task && r.task.id;
+      return !id || !requiresCompletion(r) || !!progress.completedTasks[id];
+    });
+  }
+
+  // Which quests go on the map: 'active' (ticked as active by a screen scan),
+  // 'available' (can be taken now) or 'all' (anything not done).
+  function mapQuestList(tasks, progress, which) {
+    return list(tasks).filter((t) => {
+      if (!t || progress.completedTasks[t.id]) return false;
+      const f = t.factionName;
+      if (progress.faction !== 'Any' && f && f !== 'Any' && f !== progress.faction) return false;
+      if (which === 'active') return !!progress.activeTasks[t.id];
+      if (which === 'available') return questIsAvailable(t, progress);
+      return true;
+    });
+  }
+
+  // Everything those quests ask for on one map: exact spots to draw, and
+  // objectives that are on the map but have no single spot ("survive and
+  // extract", "kill 5 Scavs").
+  function questPlacesOnMap(tasks, mapIds) {
+    const ids = new Set(mapIds);
+    const marks = [];
+    const general = [];
+    for (const t of tasks) {
+      for (const o of list(t.objectives)) {
+        const zones = list(o.zones).filter((z) => ids.has(z.map));
+        const spots = list(o.spots).filter((x) => ids.has(x.map));
+        for (const z of zones) marks.push({ task: t, objective: o, kind: 'zone', x: z.x, y: z.y, z: z.z, outline: z.outline || [] });
+        for (const x of spots) marks.push({ task: t, objective: o, kind: 'item', x: x.x, y: x.y, z: x.z, outline: [] });
+        if (!zones.length && !spots.length && list(o.maps).some((m) => ids.has(m))) general.push({ task: t, objective: o });
+      }
+    }
+    return { marks, general };
+  }
+
   // ---------- tidy downloaded data ----------
   // tarkov.dev changes now and then. Rather than let one odd quest or module
   // break everything, drop just the broken bits and keep the rest.
@@ -1059,5 +1187,5 @@
 
   const isCurrency = (id) => CURRENCY_IDS.has(id);
 
-  return { cleanGameData, THEMES, THEME_KEYS, normalizeTheme, themeVars, themeWarnings, contrast, needTarget, ownedOf, isCollected, needTotals, consumeOwned, restoreOwned, searchItems, sellerOffers, formatPrice, parseVersion, compareVersions, MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
+  return { objectivePlaces, trimMapDefs, mapProjector, mapKeyFor, questIsAvailable, mapQuestList, questPlacesOnMap, cleanGameData, THEMES, THEME_KEYS, normalizeTheme, themeVars, themeWarnings, contrast, needTarget, ownedOf, isCollected, needTotals, consumeOwned, restoreOwned, searchItems, sellerOffers, formatPrice, parseVersion, compareVersions, MAPS, mapLinks, hotkeyFromEvent, normalizeHotkey, hotkeyProblem, hotkeyProblems, formatHotkey, isCurrency, fleaFee, sellAdvice, buildItemIndex, matchItemsInText, keepRowsForItem, questItemRows, questWikiUrl, isCategoryObjective, categoryName, planHideoutUpgrade, applyHideoutPlan, buildNeeds, searchNeeds, prerequisites, matchTasksInText, planFromActive, similarity, normalizeProgress, taskIsRelevant, itemNeedsFromTask, DEFAULT_PROGRESS };
 });

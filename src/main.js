@@ -7,17 +7,36 @@ const { scanScreen, scanAroundCursor, tooltipBoundsDip, shutdownOcr } = require(
 const { fetchFromJson } = require('./jsondata');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
 
 const API_URL = process.env.TKO_API_URL || 'https://api.tarkov.dev/graphql'; // override for testing
 const CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000; // refresh game data every 6 hours
 const PARTIAL_CACHE_MAX_AGE_MS = 30 * 60 * 1000; // sooner when only part of it loaded
-const CACHE_VERSION = 5; // bump when the queries change so old caches are refetched
+const CACHE_VERSION = 6; // bump when the queries change so old caches are refetched
 
 // The data is fetched as two separate requests, each with a detailed version
 // and slimmer fallbacks. tarkov.dev answers any request its main server can't
 // handle (slow, overloaded or rejected) with "GraphQL server unavailable", so
 // smaller requests that ask for less have a better chance of getting through.
 const TASK_QUERIES = [
+  `query Tasks($gm: GameMode) {
+    tasks(lang: en, gameMode: $gm) {
+      id name kappaRequired lightkeeperRequired factionName minPlayerLevel wikiLink
+      trader { name }
+      taskRequirements { task { id } status }
+      objectives {
+        id type optional description maps { id }
+        ... on TaskObjectiveItem { count foundInRaid items { id name shortName iconLink } zones { ...Zone } }
+        ... on TaskObjectiveBasic { zones { ...Zone } }
+        ... on TaskObjectiveMark { zones { ...Zone } }
+        ... on TaskObjectiveQuestItem { questItem { name } possibleLocations { map { id } positions { x y z } } zones { ...Zone } }
+        ... on TaskObjectiveShoot { zones { ...Zone } }
+        ... on TaskObjectiveUseItem { zones { ...Zone } }
+      }
+    }
+  }
+  fragment Zone on TaskZone { map { id } position { x y z } outline { x z } }`,
   `query Tasks($gm: GameMode) {
     tasks(lang: en, gameMode: $gm) {
       id name kappaRequired lightkeeperRequired factionName minPlayerLevel wikiLink
@@ -252,6 +271,60 @@ async function fetchList(field, queries, gameMode) {
   throw lastError;
 }
 
+// Quest spots and map ids for the Maps tab. The json files are tried first;
+// anything they didn't have is asked of the GraphQL API on its own, and if
+// that fails too the rest of the app works without it.
+const PLACES_QUERY = `query Places($gm: GameMode) {
+  tasks(lang: en, gameMode: $gm) {
+    id
+    objectives {
+      id description maps { id }
+      ... on TaskObjectiveItem { zones { ...Zone } }
+      ... on TaskObjectiveBasic { zones { ...Zone } }
+      ... on TaskObjectiveMark { zones { ...Zone } }
+      ... on TaskObjectiveQuestItem { questItem { name } possibleLocations { map { id } positions { x y z } } zones { ...Zone } }
+      ... on TaskObjectiveShoot { zones { ...Zone } }
+      ... on TaskObjectiveUseItem { zones { ...Zone } }
+    }
+  }
+}
+fragment Zone on TaskZone { map { id } position { x y z } outline { x z } }`;
+const MAPS_QUERY = 'query Maps($gm: GameMode) { maps(lang: en, gameMode: $gm) { id name normalizedName } }';
+
+const looksLikeTextKey = (s) => typeof s !== 'string' || !s.trim() || /^[0-9a-f]{24}\b/.test(s);
+
+async function fillPlaces(data, gameMode) {
+  const notes = [];
+  if (!Array.isArray(data.maps) || !data.maps.length) {
+    try {
+      const { data: d } = await postQuery(MAPS_QUERY, gameMode);
+      data.maps = (d.maps || []).filter((m) => m && m.id && m.normalizedName);
+    } catch {
+      data.maps = [];
+    }
+    if (!data.maps.length) notes.push("map names didn't load, so the Maps tab can't place quests");
+  }
+  const objectives = data.tasks.flatMap((t) => t.objectives || []).filter(Boolean);
+  const placed = objectives.filter((o) => (o.zones && o.zones.length) || (o.spots && o.spots.length)).length;
+  const described = objectives.filter((o) => !looksLikeTextKey(o.description)).length;
+  if (objectives.length && (!placed || described < objectives.length / 2)) {
+    try {
+      const { data: d } = await postQuery(PLACES_QUERY, gameMode);
+      const byId = new Map();
+      for (const t of d.tasks || []) for (const o of (t && t.objectives) || []) if (o && o.id) byId.set(o.id, KeepLogic.objectivePlaces(o));
+      for (const o of objectives) {
+        const p = byId.get(o.id);
+        if (!p) continue;
+        if (!placed) Object.assign(o, { maps: p.maps, zones: p.zones, spots: p.spots }, p.questItem ? { questItem: p.questItem } : {});
+        if (looksLikeTextKey(o.description) && p.description) o.description = p.description;
+      }
+    } catch {
+      if (!placed) notes.push("quest locations didn't load, so the Maps tab can't show them");
+    }
+  }
+  return notes;
+}
+
 // First the data files the tarkov.dev website uses, then the GraphQL API.
 async function fetchGameData(gameMode) {
   let jsonError;
@@ -268,6 +341,11 @@ async function fetchGameData(gameMode) {
     } catch (err) {
       throw new Error(`${jsonError.message}; and ${err.message}`);
     }
+  }
+  const placeNotes = await fillPlaces(result.data, gameMode);
+  if (placeNotes.length) {
+    const note = placeNotes.join('; ');
+    result.warning = result.warning ? `${result.warning}; ${note}` : `Note: ${note}`;
   }
   // Prices are optional extras for the price check.
   if (!result.data.items) {
@@ -295,8 +373,12 @@ async function fetchFromApi(gameMode) {
   const problems = tasks.value.problems + (hideout.status === 'fulfilled' ? hideout.value.problems : 0);
   if (problems) notes.push(`tarkov.dev reported ${problems} problem(s) with some entries`);
 
+  const taskList = tasks.value.list.map((t) => ({
+    ...t,
+    objectives: (t.objectives || []).map((o) => (o ? { ...o, ...KeepLogic.objectivePlaces(o) } : o)),
+  }));
   return {
-    data: { tasks: tasks.value.list, hideoutStations: hideout.status === 'fulfilled' ? hideout.value.list : [] },
+    data: { tasks: taskList, hideoutStations: hideout.status === 'fulfilled' ? hideout.value.list : [] },
     warning: notes.length ? 'Note: ' + notes.join('; ') : null,
   };
 }
@@ -324,6 +406,76 @@ async function getGameData(gameMode, force) {
     if (usable) return { ...cached, source: 'cache', warning: `Could not refresh: ${err.message}` };
     throw err;
   }
+}
+
+
+// ---------- maps for the Maps tab ----------
+// How to draw each map comes from tarkov.dev's own map settings (on GitHub);
+// the drawings themselves from tarkov.dev, with GitHub as a second source.
+// Both are kept on disk so a map only downloads once.
+const MAP_DEFS_URL = process.env.TKO_MAP_DEFS_URL || 'https://raw.githubusercontent.com/the-hideout/tarkov-dev/main/src/data/maps.json';
+const MAP_DEFS_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+const SVG_MIRROR = 'https://raw.githubusercontent.com/the-hideout/tarkov-dev-svg-maps/main/';
+
+async function getMapDefs(force) {
+  const cached = readJson('map-defs.json', null);
+  const fresh = cached && cached.defs && Object.keys(cached.defs).length && Date.now() - cached.fetchedAt < MAP_DEFS_MAX_AGE_MS;
+  if (fresh && !force) return cached.defs;
+  try {
+    const res = await fetch(MAP_DEFS_URL, { headers: { 'User-Agent': 'tarkov-keep-overlay' }, signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const defs = KeepLogic.trimMapDefs(await res.json());
+    if (!Object.keys(defs).length) throw new Error('no maps in the file');
+    writeJson('map-defs.json', { fetchedAt: Date.now(), defs });
+    return defs;
+  } catch (err) {
+    if (cached && cached.defs) return cached.defs;
+    throw new Error(`map settings didn't load (${err.message})`);
+  }
+}
+
+// Only these hosts' map drawings are fetched.
+function mapSvgSources(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return [];
+  }
+  if (u.protocol !== 'https:' || !/\.svg$/i.test(u.pathname)) return [];
+  if (u.hostname === 'assets.tarkov.dev') return [url, SVG_MIRROR + path.posix.basename(u.pathname)];
+  if (u.hostname === 'raw.githubusercontent.com' && u.pathname.startsWith('/the-hideout/')) return [url];
+  return [];
+}
+
+async function getMapSvg(url) {
+  const sources = mapSvgSources(String(url));
+  if (!sources.length) throw new Error('not a map drawing');
+  const name = 'map-' + path.posix.basename(new URL(sources[0]).pathname).replace(/[^\w.-]/g, '_');
+  const dir = path.join(dataDir(), 'maps');
+  const cachedFile = path.join(dir, name);
+  try {
+    const st = fs.statSync(cachedFile);
+    if (Date.now() - st.mtimeMs < 14 * 24 * 60 * 60 * 1000) return fs.readFileSync(cachedFile, 'utf8');
+  } catch {
+    // not cached yet
+  }
+  let lastErr;
+  for (const src of sources) {
+    try {
+      const res = await fetch(src, { headers: { 'User-Agent': 'tarkov-keep-overlay' }, signal: AbortSignal.timeout(60000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (!/<svg[\s>]/i.test(text.slice(0, 5000))) throw new Error('not an SVG');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(cachedFile, text);
+      return text;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (fs.existsSync(cachedFile)) return fs.readFileSync(cachedFile, 'utf8'); // old copy beats nothing
+  throw new Error(`the map drawing didn't load (${lastErr && lastErr.message})`);
 }
 
 // ---------- window: a thin bar at the top of the screen that drops down ----------
@@ -736,10 +888,125 @@ async function checkForUpdates() {
     pageUrl: /^https:\/\/github\.com\//.test(rel.html_url || '') ? rel.html_url : pageUrl,
     downloadUrl: setup && /^https:\/\//.test(setup.browser_download_url || '') ? setup.browser_download_url : null,
     downloadName: setup ? setup.name : null,
+    downloadSize: setup && Number.isFinite(setup.size) ? setup.size : 0,
+    sha256: setup && /^sha256:[0-9a-f]{64}$/i.test(setup.digest || '') ? setup.digest.slice(7).toLowerCase() : null,
+    notes: typeof rel.body === 'string' ? rel.body.slice(0, 1500) : '',
   };
 }
 
+// ---------- in-app updates ----------
+// The installed app checks GitHub now and then, downloads a newer installer
+// in the background and, when you say so, installs it silently and starts
+// again: no browser, no clicking through the installer. The portable exe and
+// running from source can't replace themselves, so they get a download link.
+const UPDATE_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+// (TKO_SELF_UPDATE_TEST lets the tests try the download-and-install steps on any system.)
+const canSelfUpdate = () => ((app.isPackaged && process.platform === 'win32' && !process.env.PORTABLE_EXECUTABLE_DIR) || process.env.TKO_SELF_UPDATE_TEST === '1') && !process.env.TKO_NO_SELF_UPDATE;
+let update = { status: 'idle', current: app.getVersion() };
+let updateBusy = null;
+
+function setUpdate(next) {
+  update = { current: app.getVersion(), selfUpdate: canSelfUpdate(), ...next };
+  if (win && !win.isDestroyed()) win.webContents.send('update-state', update);
+}
+
+// Check, and if there's a newer installer, download it. `manual` is a click
+// on "Check for updates"; automatic checks stay quiet unless there's news.
+function runUpdate(manual) {
+  if (updateBusy) return updateBusy;
+  updateBusy = (async () => {
+    if (update.status === 'ready') return update;
+    if (manual) setUpdate({ status: 'checking' });
+    const r = await checkForUpdates();
+    if (r.status !== 'available') {
+      if (manual || update.status !== 'idle') setUpdate(r);
+      return update;
+    }
+    if (!canSelfUpdate() || !r.downloadUrl) {
+      setUpdate(r);
+      return update;
+    }
+    try {
+      const file = await downloadInstaller(r, (done, total) => setUpdate({ ...r, status: 'downloading', done, total }));
+      setUpdate({ ...r, status: 'ready', file });
+    } catch (err) {
+      setUpdate({ ...r, status: 'available', message: `The download didn't finish (${err.message}). Try again, or download it yourself.` });
+    }
+    return update;
+  })().finally(() => { updateBusy = null; });
+  return updateBusy;
+}
+
+async function downloadInstaller(r, onProgress) {
+  const dir = path.join(app.getPath('temp'), 'tarkov-keep-overlay-update');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = String(r.downloadName || 'setup.exe').replace(/[^\w.-]/g, '_');
+  const file = path.join(dir, name);
+  // Already downloaded and checked earlier?
+  if (fs.existsSync(file) && r.downloadSize && fs.statSync(file).size === r.downloadSize && (!r.sha256 || (await sha256Of(file)) === r.sha256)) return file;
+  for (const old of fs.readdirSync(dir)) fs.rmSync(path.join(dir, old), { force: true });
+  const res = await fetch(r.downloadUrl, { headers: { 'User-Agent': 'tarkov-keep-overlay-updater' }, signal: AbortSignal.timeout(15 * 60 * 1000) });
+  if (!res.ok || !res.body) throw new Error(`GitHub answered HTTP ${res.status}`);
+  const total = Number(res.headers.get('content-length')) || r.downloadSize || 0;
+  const part = file + '.part';
+  const out = fs.createWriteStream(part);
+  const hash = crypto.createHash('sha256');
+  let done = 0;
+  let last = 0;
+  try {
+    for await (const chunk of res.body) {
+      hash.update(chunk);
+      done += chunk.length;
+      if (!out.write(chunk)) await new Promise((ok) => out.once('drain', ok));
+      if (Date.now() - last > 250) { last = Date.now(); onProgress(done, total); }
+    }
+    await new Promise((ok, fail) => out.end((err) => (err ? fail(err) : ok())));
+  } catch (err) {
+    out.destroy();
+    fs.rmSync(part, { force: true });
+    throw err;
+  }
+  onProgress(done, total);
+  if (r.downloadSize && done !== r.downloadSize) { fs.rmSync(part, { force: true }); throw new Error('the file came out the wrong size'); }
+  if (r.sha256 && hash.digest('hex') !== r.sha256) { fs.rmSync(part, { force: true }); throw new Error("the file's checksum didn't match"); }
+  fs.renameSync(part, file);
+  return file;
+}
+
+function sha256Of(file) {
+  return new Promise((ok, fail) => {
+    const h = crypto.createHash('sha256');
+    fs.createReadStream(file).on('data', (d) => h.update(d)).on('end', () => ok(h.digest('hex'))).on('error', fail);
+  });
+}
+
+// Run the downloaded installer silently over this version (it keeps your
+// progress, and skips its questions because it's an update) and quit; the
+// installer starts the new version when it's done.
+function installUpdate() {
+  if (update.status !== 'ready' || !update.file || !fs.existsSync(update.file)) return { ok: false, message: 'No update is downloaded yet.' };
+  try {
+    const child = spawn(update.file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch (err) {
+    return { ok: false, message: `The installer wouldn't start (${err.message}).` };
+  }
+  setTimeout(() => app.quit(), 300);
+  return { ok: true };
+}
+
+function startUpdateChecks() {
+  if (!UPDATE_REPO || process.env.TKO_NO_UPDATE_CHECK) return;
+  setTimeout(() => runUpdate(false), 8000);
+  setInterval(() => runUpdate(false), UPDATE_CHECK_EVERY_MS);
+}
+
+ipcMain.handle('get-update-state', () => ({ ...update, current: app.getVersion(), selfUpdate: canSelfUpdate() }));
+ipcMain.handle('install-update', () => installUpdate());
+
 ipcMain.handle('get-data', (_e, gameMode, force) => getGameData(gameMode, force));
+ipcMain.handle('get-map-defs', (_e, force) => getMapDefs(!!force));
+ipcMain.handle('get-map-svg', (_e, url) => getMapSvg(url));
 ipcMain.handle('get-progress', () => readJson('progress.json', null));
 ipcMain.handle('save-progress', (_e, progress) => writeJson('progress.json', progress));
 ipcMain.handle('get-hotkeys', () => hotkeyInfo());
@@ -750,7 +1017,7 @@ ipcMain.on('drag-start', () => dragStart());
 ipcMain.on('drag-move', () => dragMove());
 ipcMain.on('drag-end', () => dragEnd());
 ipcMain.handle('get-version', () => app.getVersion());
-ipcMain.handle('check-updates', () => checkForUpdates());
+ipcMain.handle('check-updates', () => runUpdate(true));
 ipcMain.handle('open-url', (_e, url) => {
   if (/^https:\/\/(github\.com|tarkov\.dev|tarkovkit\.com|escapefromtarkov\.fandom\.com)\//.test(String(url))) shell.openExternal(String(url));
 });
@@ -781,6 +1048,7 @@ if (!app.requestSingleInstanceLock()) {
     loadHotkeys();
     createWindow();
     registerHotkeys();
+    startUpdateChecks();
   });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();

@@ -498,3 +498,52 @@ console.log('All scan matching tests passed');
   assert.deepStrictEqual(LC.cleanGameData(null).data.tasks, [], 'nothing at all is handled too');
   console.log('Data tidy-up tests passed');
 }
+
+// ---------- quest locations and maps ----------
+{
+  const LM = require('../src/logic.js');
+  // Places come out the same whatever shape tarkov.dev sends them in.
+  const p = LM.objectivePlaces({
+    description: 'Mark it', maps: [{ id: 'cu' }, 'wo'],
+    zones: [{ map: { id: 'cu' }, position: { x: 1.234, y: 2, z: '3' }, outline: [{ x: 0, y: 0, z: 0 }, { x: 1, z: 1 }, null] }, { map: null, position: { x: 1, z: 1 } }],
+    possibleLocations: [{ map: 'sh', positions: [{ x: 5, y: 1, z: 6 }, { x: 'bad' }] }],
+    questItem: { name: 'Folder' },
+  });
+  assert.deepStrictEqual(p, { description: 'Mark it', maps: ['cu', 'wo', 'sh'], zones: [{ map: 'cu', x: 1.2, y: 2, z: 3, outline: [[0, 0], [1, 1]] }], spots: [{ map: 'sh', x: 5, y: 1, z: 6 }], questItem: 'Folder' });
+  assert.deepStrictEqual(LM.objectivePlaces(null), { description: '', maps: [], zones: [], spots: [] });
+  assert.strictEqual(LM.mapKeyFor('night-factory'), 'factory');
+  assert.strictEqual(LM.mapKeyFor('ground-zero-21'), 'ground-zero');
+
+  // Map placement matches tarkov.dev: Customs is 256 x 129 at zoom 0 (the
+  // shape of its drawing), rotated 180 degrees.
+  const defs = LM.trimMapDefs([{ maps: [
+    { key: 'customs', projection: 'interactive', svgPath: 'https://assets.tarkov.dev/maps/svg/Customs.svg', transform: [0.23896557775529176, 168.6241482183996, 0.23896557775529176, 136.3617596092633], coordinateRotation: 180, bounds: [[705.64, -305.53], [-365.64, 235.54]], labels: [{ position: [200, 150], text: 'Dorms' }, { bad: 1 }] },
+    { key: 'customs-2d', projection: '2D' },
+  ] }]);
+  assert.deepStrictEqual(Object.keys(defs), ['customs'], 'only interactive maps are kept');
+  assert.strictEqual(defs.customs.labels.length, 1);
+  const pr = LM.mapProjector(defs.customs);
+  assert.ok(Math.abs(pr.rect.right - pr.rect.left - 256) < 0.01 && Math.abs(pr.rect.bottom - pr.rect.top - 129.3) < 0.1);
+  const a = pr.project(0, 0);
+  const b = pr.project(10, 0);
+  assert.ok(b.x < a.x, 'rotated 180°: east in the game is left on the picture');
+  assert.ok(pr.inBounds(200, 150) && !pr.inBounds(900, 0));
+
+  // Which quests go on the map.
+  const tasks = [
+    { id: 'a', name: 'A', factionName: 'Any', taskRequirements: [], objectives: [{ zones: [{ map: 'cu', x: 1, y: 0, z: 2 }], spots: [], maps: ['cu'] }, { zones: [], spots: [], maps: ['cu'] }] },
+    { id: 'b', name: 'B', factionName: 'Any', taskRequirements: [{ task: { id: 'a' }, status: ['complete'] }], objectives: [{ zones: [], spots: [{ map: 'wo', x: 3, y: 0, z: 4 }], maps: ['wo'] }] },
+    { id: 'c', name: 'C', factionName: 'BEAR', taskRequirements: [], objectives: [] },
+  ];
+  const prog = LM.normalizeProgress({ faction: 'USEC', activeTasks: { b: true } });
+  assert.deepStrictEqual(LM.mapQuestList(tasks, prog, 'available').map((t) => t.id), ['a'], 'B waits for A; C is the other faction');
+  assert.deepStrictEqual(LM.mapQuestList(tasks, prog, 'active').map((t) => t.id), ['b']);
+  assert.deepStrictEqual(LM.mapQuestList(tasks, prog, 'all').map((t) => t.id), ['a', 'b']);
+  const done = LM.normalizeProgress({ completedTasks: { a: true } });
+  assert.ok(LM.questIsAvailable(tasks[1], done), 'B opens once A is done');
+  const places = LM.questPlacesOnMap(tasks, ['cu']);
+  assert.strictEqual(places.marks.length, 1);
+  assert.strictEqual(places.general.length, 1, '"anywhere on the map" objectives are listed, not drawn');
+  assert.strictEqual(LM.questPlacesOnMap(tasks, ['wo']).marks[0].kind, 'item');
+  console.log('Map tests passed');
+}

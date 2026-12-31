@@ -637,3 +637,51 @@ input[type=range] { accent-color: var(--tab-on); }
 /* counter on the price-check card */
 .price-count { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 3px; }
 .price-count .muted { font-size: 11px; }
+
+/* interactive map */
+.map-toolbar select { flex: 1 1 0; min-width: 0; }
+.map-view { position: relative; height: 270px; flex: 0 0 auto; overflow: hidden; border: 1px solid var(--line); background: color-mix(in srgb, var(--t-bg), black 30%); cursor: grab; touch-action: none; user-select: none; }
+.map-view:active { cursor: grabbing; }
+.map-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.map-img, .map-tile { position: absolute; pointer-events: none; user-select: none; }
+.map-outlines, .map-outlines svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.map-outlines .zone { fill-opacity: 0.18; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.map-outlines .zone.faded { fill-opacity: 0.04; stroke-opacity: 0.25; }
+.map-marks { position: absolute; inset: 0; pointer-events: none; }
+.map-marks > * { position: absolute; left: 0; top: 0; }
+.map-label { pointer-events: none; margin: 0; color: #fff; font-size: 9px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; text-shadow: 0 0 3px #000, 0 0 2px #000; opacity: 0.6; translate: -50% -50%; }
+.map-mark { pointer-events: auto; width: 20px; height: 20px; padding: 0; translate: -50% -50%; border-radius: 50%; border: 2px solid #111; background: var(--mark, #e5c349); color: #111; font: 700 12px/16px sans-serif; text-align: center; cursor: pointer; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6), 0 1px 4px rgba(0, 0, 0, 0.8); }
+.map-mark.item { border-radius: 4px; }
+.map-mark:hover, .map-mark.chosen { z-index: 2; box-shadow: 0 0 0 2px #fff, 0 1px 6px rgba(0, 0, 0, 0.9); }
+.map-mark.faded { opacity: 0.25; }
+.map-zoom { position: absolute; right: 6px; top: 6px; display: flex; flex-direction: column; gap: 3px; }
+.map-zoom button { width: 26px; height: 26px; padding: 0; font-size: 15px; line-height: 1; }
+.map-status { position: absolute; left: 8px; right: 40px; top: 8px; padding: 6px 8px; background: rgba(0, 0, 0, 0.7); border: 1px solid var(--line); font-size: 12px; pointer-events: none; }
+.map-status.error { color: #ff8a7a; }
+.map-popup { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 8px; background: color-mix(in srgb, var(--t-bg), black 15%); border: 2px solid var(--line-hi); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7); cursor: default; }
+.map-popup p { margin: 4px 0 6px; }
+.popup-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.popup-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.map-quest { border: 1px solid var(--line-soft); background: var(--cell); }
+.map-quest.chosen { border-color: var(--accent); }
+.map-quest-head { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: none; border: none; padding: 6px 8px; color: var(--text); cursor: pointer; }
+.map-quest-head:hover { background: var(--panel-2); }
+.map-quest-head .qn { flex: 1; min-width: 0; font-weight: 700; color: var(--bright); }
+.map-quest .swatch { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; border: 1px solid #000; }
+.map-objectives { margin: 0; padding: 0 8px 6px 24px; font-size: 12px; }
+.map-objectives li { margin: 2px 0; }
+.map-links { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* quest drop-down: objectives and actions */
+.quest-panel .objectives { margin: 0; padding: 0 0 0 16px; font-size: 12px; }
+.quest-panel .objectives li { margin: 2px 0; }
+.quest-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.quest-actions:empty { display: none; }
+
+/* updates */
+.update-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--accent); background: color-mix(in srgb, var(--t-accent), var(--t-bg) 82%); font-size: 12px; }
+.update-banner > span { flex: 1; min-width: 0; }
+.update-banner .progress { flex: 1 1 100%; }
+.progress { height: 8px; border: 1px solid var(--line); background: var(--cell); margin: 4px 0; }
+.progress.slim { height: 4px; margin: 0; }
+.progress-fill { height: 100%; background: var(--accent); transition: width 0.25s; }

@@ -29,6 +29,7 @@
       <button data-tab="settings" class="tab-icon" title="Settings" aria-label="Settings">⚙</button>
     </nav>
 
+    <div id="update-banner" class="update-banner hidden"></div>
     <div id="status"></div>
 
     <main>
@@ -61,7 +62,7 @@
         <div id="scan-panel" class="scan-panel hidden"></div>
         <div class="toolbar">
           <input id="quest-filter" type="search" placeholder="Find a quest or trader…" autocomplete="off">
-          <label class="chk" title="Hide quests that need no items"><input type="checkbox" id="quest-items-only" checked> Item quests</label>
+          <label class="chk" title="Show only quests that take items from your stash"><input type="checkbox" id="quest-items-only"> Item quests only</label>
           <label class="chk"><input type="checkbox" id="quest-hide-done"> Hide done</label>
         </div>
         <p class="muted small">Click a quest to see the items it needs and its wiki page. Tick quests you have finished. Shift-click a tick box to also tick every quest that leads to it. Quests the last scan saw as active are marked <span class="tag active">ACTIVE</span>.</p>
@@ -81,8 +82,28 @@
       </section>
 
       <section id="tab-maps" class="tab">
-        <p class="muted small">Opens in your browser. <b>Interactive map</b> is the community map on tarkov.dev (extracts, spawns, loot, keys); <b>Wiki</b> is the map's page on the Escape from Tarkov wiki.</p>
-        <div id="map-list" class="list"></div>
+        <div class="toolbar map-toolbar">
+          <select id="map-pick" title="Map"></select>
+          <select id="map-which" title="Which quests to show">
+            <option value="active">Active quests</option>
+            <option value="available">Quests I can do now</option>
+            <option value="all">All unfinished quests</option>
+          </select>
+        </div>
+        <div id="map-view" class="map-view">
+          <div id="map-world" class="map-world"></div>
+          <div id="map-marks" class="map-marks"></div>
+          <div class="map-zoom">
+            <button id="map-zoom-in" title="Zoom in">+</button>
+            <button id="map-zoom-out" title="Zoom out">−</button>
+            <button id="map-zoom-fit" title="Show the whole map">⤢</button>
+          </div>
+          <div id="map-status" class="map-status"></div>
+          <div id="map-popup" class="map-popup hidden"></div>
+        </div>
+        <div id="map-summary" class="small muted"></div>
+        <div id="map-quests" class="list"></div>
+        <div id="map-links" class="map-links"></div>
       </section>
 
       <section id="tab-mods" class="tab">

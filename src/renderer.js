@@ -46,6 +46,7 @@ function recompute() {
   }
   renderSearch();
   renderKeep();
+  refreshMapQuests();
 }
 
 // "3", "3 + 1?" or "1?" where "?" marks a hand-in that any of several items can fill.
@@ -386,6 +387,50 @@ function bindPriceCheck() {
   });
 }
 
+// Map ids -> "Customs, Woods".
+function mapNamesFor(ids) {
+  const maps = (gameData && gameData.maps) || [];
+  const names = new Set();
+  for (const id of ids || []) {
+    const m = maps.find((x) => x.id === id);
+    if (!m) continue;
+    const meta = KeepLogic.MAPS.find((x) => x.slug === KeepLogic.mapKeyFor(m.normalizedName));
+    names.add(meta ? meta.name : m.name);
+  }
+  return [...names].join(', ');
+}
+
+// The maps where a quest has marked spots, most spots first.
+function mapSpotCounts(t) {
+  const maps = (gameData && gameData.maps) || [];
+  const counts = new Map();
+  for (const o of t.objectives || []) {
+    for (const p of [...((o && o.zones) || []), ...((o && o.spots) || [])]) {
+      const m = maps.find((x) => x.id === p.map);
+      const key = m && KeepLogic.mapKeyFor(m.normalizedName);
+      const meta = key && KeepLogic.MAPS.find((x) => x.slug === key);
+      if (meta) counts.set(key, { key, name: meta.name, n: ((counts.get(key) || {}).n || 0) + 1 });
+    }
+  }
+  return [...counts.values()].sort((a, b) => b.n - a.n);
+}
+
+// Open the Maps tab on a quest: its map, only its spots, zoomed to them.
+async function showQuestOnMap(t, key) {
+  const which = $('#map-which');
+  if (!KeepLogic.mapQuestList([t], progress, which.value).length) {
+    which.value = 'all';
+    saveMapPrefs({ which: 'all' });
+  }
+  switchTab('maps');
+  if ($('#map-pick').value !== key || !mapState.def) {
+    $('#map-pick').value = key;
+    saveMapPrefs({ map: key });
+    await loadMap();
+  }
+  selectMapQuest(t.id, { marks: mapState.marks.filter((m) => m.task.id === t.id) });
+}
+
 // ---------- quests tab ----------
 let openQuest = null;
 
@@ -418,8 +463,37 @@ function questPanel(t, done) {
         !done && keep ? counter(keep, { compact: true }) : status);
     })));
   } else {
-    panel.append(el('p', { class: 'muted small', text: 'This quest doesn\'t take any items from your stash.' }));
+    const hasObjectives = (t.objectives || []).some((o) => o && (o.description || (o.maps && o.maps.length)));
+    if (!hasObjectives) panel.append(el('p', { class: 'muted small', text: 'This quest doesn\'t take any items from your stash.' }));
   }
+
+  // Every objective, with the map it's on.
+  const objectives = (t.objectives || []).filter((o) => o && (o.description || (o.maps && o.maps.length)));
+  if (objectives.length) {
+    panel.append(el('div', { class: 'panel-head' }, el('b', { text: 'Objectives' })));
+    panel.append(el('ul', { class: 'objectives' }, objectives.map((o) => {
+      const where = mapNamesFor(o.maps);
+      return el('li', null,
+        o.description || o.type,
+        o.optional ? el('em', { class: 'muted', text: ' · optional' }) : null,
+        where ? el('span', { class: 'muted', text: ` · ${where}` }) : null);
+    })));
+  }
+  const spotMaps = mapSpotCounts(t);
+  panel.append(el('div', { class: 'quest-actions' },
+    !done ? el('button', {
+      class: 'small-btn',
+      title: 'Active quests are the ones the Maps tab shows by default. A screen scan sets them for you.',
+      text: progress.activeTasks[t.id] ? 'Not active' : 'Mark as active',
+      onclick: () => {
+        if (progress.activeTasks[t.id]) delete progress.activeTasks[t.id];
+        else progress.activeTasks[t.id] = true;
+        saveProgress();
+        renderQuests();
+        refreshMapQuests();
+      },
+    }) : null,
+    spotMaps.length ? el('button', { class: 'small-btn', text: `Show on map (${spotMaps.map((m) => m.name).join(', ')})`, onclick: () => showQuestOnMap(t, spotMaps[0].key) }) : null));
 
   const url = KeepLogic.questWikiUrl(t);
   if (url) {
@@ -895,15 +969,366 @@ function bindSettings() {
 }
 
 // ---------- maps tab ----------
-function renderMaps() {
-  $('#map-list').replaceChildren(...KeepLogic.MAPS.map((m) => {
-    const links = KeepLogic.mapLinks(m);
-    return el('div', { class: 'map-card' },
-      el('div', { class: 'map-badge', text: m.short }),
-      el('div', { class: 'map-name', text: m.name }),
-      el('a', { class: 'map-link primary', href: links.interactive, target: '_blank', rel: 'noopener', title: links.interactive, text: 'Interactive map ↗' }),
-      el('a', { class: 'map-link', href: links.wiki, target: '_blank', rel: 'noopener', title: links.wiki, text: 'Wiki ↗' }));
-  }));
+// ---------- maps tab: an interactive map with your quests on it ----------
+// Drawn the way tarkov.dev draws its maps (same settings and coordinates),
+// without Leaflet: one layer for the map picture, zone outlines in an SVG,
+// and markers placed on top in screen pixels so they stay the same size.
+const MAP_WORLD = 2048; // the map picture is laid out this many pixels wide
+const mapState = {
+  defs: null, defsError: null, key: null, def: null, proj: null, scale: 1,
+  zoom: 1, tx: 0, ty: 0, marks: [], general: [], selected: null, loadToken: 0,
+};
+
+function mapPrefs() {
+  try { return JSON.parse(localStorage.getItem('mapPrefs') || '{}') || {}; } catch { return {}; }
+}
+function saveMapPrefs(p) {
+  try { localStorage.setItem('mapPrefs', JSON.stringify({ ...mapPrefs(), ...p })); } catch { /* not saved */ }
+}
+
+function bindMaps() {
+  const pick = $('#map-pick');
+  pick.replaceChildren(...KeepLogic.MAPS.map((m) => el('option', { value: m.slug, text: m.name })));
+  const prefs = mapPrefs();
+  pick.value = KeepLogic.MAPS.some((m) => m.slug === prefs.map) ? prefs.map : 'customs';
+  $('#map-which').value = ['active', 'available', 'all'].includes(prefs.which) ? prefs.which : '';
+  pick.addEventListener('change', () => { saveMapPrefs({ map: pick.value }); mapState.selected = null; loadMap(); });
+  $('#map-which').addEventListener('change', () => { saveMapPrefs({ which: $('#map-which').value }); mapState.selected = null; refreshMapQuests(); });
+
+  const view = $('#map-view');
+  let drag = null;
+  view.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button, .map-popup, .map-mark')) return;
+    drag = { x: e.clientX, y: e.clientY, tx: mapState.tx, ty: mapState.ty, moved: false };
+    view.setPointerCapture(e.pointerId);
+  });
+  view.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    mapState.tx = drag.tx + dx;
+    mapState.ty = drag.ty + dy;
+    placeMap();
+  });
+  const end = () => {
+    if (drag && !drag.moved) hideMapPopup();
+    drag = null;
+  };
+  view.addEventListener('pointerup', end);
+  view.addEventListener('pointercancel', end);
+  view.addEventListener('lostpointercapture', () => { drag = null; });
+  view.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = view.getBoundingClientRect();
+    zoomMapAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  $('#map-zoom-in').addEventListener('click', () => zoomMapAt(1.4));
+  $('#map-zoom-out').addEventListener('click', () => zoomMapAt(1 / 1.4));
+  $('#map-zoom-fit').addEventListener('click', () => fitMap());
+  // The tab starts hidden (no size), so draw when it's first shown.
+  new ResizeObserver(() => { if (mapState.def && view.clientWidth) { if (!mapState.fitted) fitMap(); else placeMap(); } }).observe(view);
+}
+
+function setMapStatus(text, isError) {
+  const st = $('#map-status');
+  st.textContent = text || '';
+  st.classList.toggle('error', !!isError);
+  st.classList.toggle('hidden', !text);
+}
+
+async function loadMap() {
+  const token = ++mapState.loadToken;
+  const key = $('#map-pick').value;
+  const meta = KeepLogic.MAPS.find((m) => m.slug === key) || { name: key, slug: key };
+  const links = KeepLogic.mapLinks(meta);
+  $('#map-links').replaceChildren(
+    el('a', { class: 'map-link primary', href: links.interactive, target: '_blank', rel: 'noopener', text: 'Full map on tarkov.dev ↗' }),
+    el('a', { class: 'map-link', href: links.wiki, target: '_blank', rel: 'noopener', text: 'Wiki ↗' }));
+  mapState.key = key;
+  mapState.def = null;
+  mapState.fitted = false;
+  $('#map-world').replaceChildren();
+  $('#map-marks').replaceChildren();
+  hideMapPopup();
+  setMapStatus('Loading the map…');
+  if (!mapState.defs) {
+    try {
+      mapState.defs = await api.getMapDefs(false);
+    } catch (err) {
+      mapState.defsError = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    }
+  }
+  if (token !== mapState.loadToken) return;
+  const def = mapState.defs && mapState.defs[key];
+  if (!def) {
+    setMapStatus(mapState.defs ? `There's no drawn map of ${meta.name} yet. Use the tarkov.dev link below.` : `Couldn't load the map: ${mapState.defsError}. Check your internet connection, then pick the map again.`, true);
+    if (!mapState.defs) mapState.defs = null;
+    refreshMapQuests();
+    return;
+  }
+  mapState.def = def;
+  mapState.proj = KeepLogic.mapProjector(def);
+  const rect = mapState.proj.rect;
+  mapState.scale = MAP_WORLD / (rect.right - rect.left);
+  const world = $('#map-world');
+  const w = (r) => ({ left: (r.left - rect.left) * mapState.scale, top: (r.top - rect.top) * mapState.scale, width: (r.right - r.left) * mapState.scale, height: (r.bottom - r.top) * mapState.scale });
+  const box = w(rect);
+  world.style.width = box.width + 'px';
+  world.style.height = box.height + 'px';
+  try {
+    if (def.svgPath) {
+      const text = await api.getMapSvg(def.svgPath);
+      if (token !== mapState.loadToken) return;
+      const img = el('img', { class: 'map-img', alt: '', draggable: 'false', src: svgDataUrl(text, def.svgLayer) });
+      const ir = w(mapState.proj.imageRect);
+      Object.assign(img.style, { left: ir.left + 'px', top: ir.top + 'px', width: ir.width + 'px', height: ir.height + 'px' });
+      world.append(img);
+    } else {
+      world.append(...mapTiles(def, rect));
+    }
+  } catch (err) {
+    if (token !== mapState.loadToken) return;
+    setMapStatus(`Couldn't load the map picture: ${String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}. Quest markers are still shown.`, true);
+  }
+  if (token !== mapState.loadToken) return;
+  if (!$('#map-status').classList.contains('error')) setMapStatus('');
+  world.append(el('div', { class: 'map-outlines' }));
+  refreshMapQuests();
+  if ($('#map-view').clientWidth) fitMap();
+}
+
+// The map drawing with only the ground floor showing, as a picture (a
+// picture can't run anything). Upper floors are hidden with one CSS rule, as
+// tarkov.dev does, so the file itself doesn't have to be taken apart here.
+function svgDataUrl(text, baseLayer) {
+  const open = text.match(/<svg\b[^>]*>/i);
+  if (!open) throw new Error('not a map drawing');
+  let out = text;
+  if (baseLayer && /^[\w-]+$/.test(baseLayer)) {
+    const css = `<style>svg > g[id]:not(#${baseLayer}):not([data-keep-with-group="${baseLayer}"]) { display: none }</style>`;
+    out = text.replace(open[0], open[0] + css);
+  }
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out);
+}
+
+// Maps that are pictures rather than drawings come in square tiles; use one
+// zoom level detailed enough for the map size we draw.
+function mapTiles(def, rect) {
+  const span = rect.right - rect.left;
+  const z = Math.max(def.minZoom, Math.min(def.maxZoom, Math.round(Math.log2((MAP_WORLD * 1.5) / span))));
+  const f = 2 ** z;
+  const size = def.tileSize || 256;
+  const out = [];
+  const [x0, x1] = [Math.floor((rect.left * f) / size), Math.ceil((rect.right * f) / size)];
+  const [y0, y1] = [Math.floor((rect.top * f) / size), Math.ceil((rect.bottom * f) / size)];
+  if ((x1 - x0) * (y1 - y0) > 400) return out;
+  const k = mapState.scale / f;
+  for (let x = x0; x < x1; x++) {
+    for (let y = y0; y < y1; y++) {
+      if (x < 0 || y < 0) continue;
+      const img = el('img', { class: 'map-tile', alt: '', draggable: 'false', loading: 'lazy', src: def.tilePath.replace('{z}', z).replace('{x}', x).replace('{y}', y) });
+      img.addEventListener('error', () => img.remove());
+      Object.assign(img.style, { left: (x * size * k - rect.left * mapState.scale) + 'px', top: (y * size * k - rect.top * mapState.scale) + 'px', width: size * k + 'px', height: size * k + 'px' });
+      out.push(img);
+    }
+  }
+  return out;
+}
+
+// Game coordinates -> pixels in the laid-out map.
+function mapWorldPoint(x, z) {
+  const p = mapState.proj.project(x, z);
+  return { x: (p.x - mapState.proj.rect.left) * mapState.scale, y: (p.y - mapState.proj.rect.top) * mapState.scale };
+}
+
+function fitMap(points) {
+  const view = $('#map-view');
+  if (!mapState.def || !view.clientWidth) return;
+  const W = view.clientWidth;
+  const H = view.clientHeight;
+  let b = { left: 0, top: 0, right: parseFloat($('#map-world').style.width), bottom: parseFloat($('#map-world').style.height) };
+  if (points && points.length) {
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    const pad = 120;
+    b = { left: Math.min(...xs) - pad, top: Math.min(...ys) - pad, right: Math.max(...xs) + pad, bottom: Math.max(...ys) + pad };
+  }
+  const zoom = Math.min(W / (b.right - b.left), H / (b.bottom - b.top), 3);
+  mapState.zoom = zoom;
+  mapState.tx = W / 2 - ((b.left + b.right) / 2) * zoom;
+  mapState.ty = H / 2 - ((b.top + b.bottom) / 2) * zoom;
+  mapState.fitted = true;
+  placeMap();
+}
+
+function zoomMapAt(factor, cx, cy) {
+  const view = $('#map-view');
+  if (!mapState.def) return;
+  const x = cx == null ? view.clientWidth / 2 : cx;
+  const y = cy == null ? view.clientHeight / 2 : cy;
+  const fit = Math.min(view.clientWidth / parseFloat($('#map-world').style.width), view.clientHeight / parseFloat($('#map-world').style.height));
+  const zoom = Math.max(fit * 0.8, Math.min(6, mapState.zoom * factor));
+  const k = zoom / mapState.zoom;
+  mapState.tx = x - (x - mapState.tx) * k;
+  mapState.ty = y - (y - mapState.ty) * k;
+  mapState.zoom = zoom;
+  placeMap();
+}
+
+// Move the map picture and put every marker where its spot now is on screen.
+function placeMap() {
+  const { zoom, tx, ty } = mapState;
+  $('#map-world').style.transform = `translate(${tx}px, ${ty}px) scale(${zoom})`;
+  const taken = []; // place names that would overlap one already shown are left out
+  for (const m of $('#map-marks').children) {
+    const x = m._wx * zoom + tx;
+    const y = m._wy * zoom + ty;
+    m.style.transform = `translate(${x}px, ${y}px)`;
+    if (m.classList.contains('map-label')) {
+      const w = m._w || (m._w = m.textContent.length * 6 + 6);
+      const box = { l: x - w / 2, r: x + w / 2, t: y - 7, b: y + 7 };
+      const hit = taken.some((o) => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t);
+      m.classList.toggle('hidden', hit);
+      if (!hit) taken.push(box);
+    }
+  }
+}
+
+function mapIdsFor(key) {
+  const maps = (gameData && gameData.maps) || [];
+  return maps.filter((m) => KeepLogic.mapKeyFor(m.normalizedName) === key).map((m) => m.id);
+}
+
+const MARK_COLORS = ['#e5c349', '#5fb3ff', '#ff7a59', '#7bd88f', '#d58cff', '#ffa94d', '#4dd2c9', '#ff6fa8'];
+
+function refreshMapQuests() {
+  const sel = $('#map-which');
+  const list = $('#map-quests');
+  const summary = $('#map-summary');
+  list.replaceChildren();
+  $('#map-marks').replaceChildren();
+  const outlines = $('#map-world .map-outlines');
+  if (outlines) outlines.replaceChildren();
+  if (!gameData) { summary.textContent = "Game data isn't loaded yet."; return; }
+  if (!sel.value) sel.value = Object.keys(progress.activeTasks).some((id) => !progress.completedTasks[id]) ? 'active' : 'available';
+  const which = sel.value;
+  const quests = KeepLogic.mapQuestList(gameData.tasks, progress, which);
+  const mapIds = mapIdsFor(mapState.key);
+  const { marks, general } = KeepLogic.questPlacesOnMap(quests, mapIds);
+  mapState.marks = marks;
+  const meta = KeepLogic.MAPS.find((m) => m.slug === mapState.key) || { name: '' };
+
+  // One colour per quest, so its markers are easy to pick out.
+  const byQuest = new Map();
+  for (const m of marks) if (!byQuest.has(m.task.id)) byQuest.set(m.task.id, { task: m.task, marks: [], general: [] });
+  for (const g of general) {
+    if (!byQuest.has(g.task.id)) byQuest.set(g.task.id, { task: g.task, marks: [], general: [] });
+    byQuest.get(g.task.id).general.push(g.objective);
+  }
+  for (const m of marks) byQuest.get(m.task.id).marks.push(m);
+  const groups = [...byQuest.values()].sort((a, b) => b.marks.length - a.marks.length || a.task.name.localeCompare(b.task.name));
+  groups.forEach((g, i) => { g.color = MARK_COLORS[i % MARK_COLORS.length]; });
+  const colorOf = new Map(groups.map((g) => [g.task.id, g.color]));
+
+  if (!mapIds.length) {
+    summary.textContent = (gameData.maps || []).length ? `tarkov.dev has no quest data for ${meta.name}.` : "Map names didn't load with the game data, so quests can't be placed. ⚙ Settings → Refresh game data to try again.";
+  } else if (which === 'active' && !Object.keys(progress.activeTasks).length) {
+    summary.textContent = 'No active quests yet. Scan your in-game Tasks screen (Quests tab → Scan task screen), or choose "Quests I can do now".';
+  } else {
+    summary.textContent = groups.length
+      ? `${groups.length} quest${groups.length === 1 ? '' : 's'} on ${meta.name}, ${marks.length} marked spot${marks.length === 1 ? '' : 's'}. Click a quest to show just its spots.`
+      : `None of these quests need you on ${meta.name}.`;
+  }
+
+  // Markers and zone outlines.
+  if (mapState.def) {
+    const layer = $('#map-marks');
+    for (const l of mapState.def.labels) {
+      const p = mapWorldPoint(l.x, l.z);
+      const lab = el('div', { class: 'map-label', text: l.text });
+      lab._wx = p.x; lab._wy = p.y;
+      layer.append(lab);
+    }
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('width', $('#map-world').style.width);
+    svg.setAttribute('height', $('#map-world').style.height);
+    for (const m of marks) {
+      if (!mapState.proj.inBounds(m.x, m.z)) continue;
+      const color = colorOf.get(m.task.id);
+      const faded = mapState.selected && mapState.selected !== m.task.id;
+      if (m.outline.length > 2) {
+        const poly = document.createElementNS(svgNS, 'polygon');
+        poly.setAttribute('points', m.outline.map(([x, z]) => { const p = mapWorldPoint(x, z); return `${p.x},${p.y}`; }).join(' '));
+        poly.setAttribute('class', 'zone' + (faded ? ' faded' : ''));
+        poly.style.fill = color; // set through the style object: style attributes are blocked by the page's security policy
+        poly.style.stroke = color;
+        svg.append(poly);
+      }
+      const p = mapWorldPoint(m.x, m.z);
+      const mark = el('button', {
+        class: `map-mark ${m.kind}${faded ? ' faded' : ''}${mapState.selected === m.task.id ? ' chosen' : ''}`,
+        title: `${m.task.name}: ${m.objective.description || ''}`,
+        text: m.kind === 'item' ? '?' : '!',
+        onclick: (e) => { e.stopPropagation(); showMapPopup(m, colorOf.get(m.task.id)); },
+      });
+      mark.style.setProperty('--mark', color);
+      mark._wx = p.x; mark._wy = p.y;
+      layer.append(mark);
+    }
+    if (outlines) outlines.append(svg);
+    placeMap();
+  }
+
+  // The list under the map.
+  for (const g of groups) {
+    const chosen = mapState.selected === g.task.id;
+    const objectives = new Map();
+    for (const m of g.marks) objectives.set(m.objective, (objectives.get(m.objective) || 0) + 1);
+    const row = el('div', { class: 'map-quest' + (chosen ? ' chosen' : '') },
+      el('button', {
+        class: 'map-quest-head',
+        title: chosen ? 'Show every quest again' : 'Show only this quest\'s spots',
+        onclick: () => selectMapQuest(chosen ? null : g.task.id, g),
+      },
+        el('span', { class: 'swatch', style: undefined }),
+        el('span', { class: 'qn', text: g.task.name }),
+        el('span', { class: 'muted small', text: g.task.trader ? g.task.trader.name : '' }),
+        progress.activeTasks[g.task.id] ? el('span', { class: 'tag active', text: 'ACTIVE' }) : null),
+      el('ul', { class: 'map-objectives' },
+        [...objectives].map(([o, n]) => el('li', null, o.questItem ? `${o.description || 'Find ' + o.questItem}` : (o.description || o.type), n > 1 ? el('span', { class: 'muted', text: ` · ${n} possible spots` }) : null)),
+        g.general.map((o) => el('li', { class: 'muted' }, (o.description || o.type), el('em', { text: ' (anywhere on the map)' })))));
+    row.querySelector('.swatch').style.background = g.color;
+    list.append(row);
+  }
+}
+
+function selectMapQuest(id, group) {
+  mapState.selected = id;
+  hideMapPopup();
+  refreshMapQuests();
+  if (id && group && group.marks.length) fitMap(group.marks.filter((m) => mapState.proj && mapState.proj.inBounds(m.x, m.z)).map((m) => mapWorldPoint(m.x, m.z)));
+  else if (!id) fitMap();
+}
+
+function showMapPopup(m, color) {
+  const box = $('#map-popup');
+  box.replaceChildren(
+    el('div', { class: 'popup-head' },
+      el('b', { text: m.task.name }),
+      el('button', { class: 'icon', text: '×', title: 'Close', onclick: hideMapPopup })),
+    el('div', { class: 'small muted', text: [m.task.trader && m.task.trader.name, m.task.minPlayerLevel ? `level ${m.task.minPlayerLevel}+` : '', m.kind === 'item' ? 'possible item spot' : 'objective spot'].filter(Boolean).join(' · ') }),
+    el('p', { class: 'small', text: m.objective.description || (m.objective.questItem ? `Find ${m.objective.questItem}` : '') }),
+    el('div', { class: 'popup-actions' },
+      el('button', { class: 'small-btn', text: 'Open in Quests tab', onclick: () => { openQuest = m.task.id; renderQuests(); switchTab('quests'); } }),
+      el('button', { class: 'small-btn', text: mapState.selected === m.task.id ? 'Show all quests' : 'Only this quest', onclick: () => selectMapQuest(mapState.selected === m.task.id ? null : m.task.id, { marks: mapState.marks.filter((x) => x.task.id === m.task.id) }) })));
+  box.style.borderColor = color;
+  box.classList.remove('hidden');
+}
+
+function hideMapPopup() {
+  $('#map-popup').classList.add('hidden');
 }
 
 // ---------- tabs, title bar, hotkeys ----------
@@ -1002,42 +1427,99 @@ function bindTheme() {
 // ---------- version and updates ----------
 async function bindUpdates() {
   $('#app-version').textContent = await api.getVersion();
-  const out = $('#update-result');
-  const openBtn = (text, url, cls) => el('button', { class: cls || '', text, onclick: () => api.openUrl(url) });
   $('#btn-updates').addEventListener('click', async () => {
-    const btn = $('#btn-updates');
-    btn.disabled = true;
-    out.className = 'small muted';
-    out.textContent = 'Checking…';
-    let r;
+    $('#btn-updates').disabled = true;
     try {
-      r = await api.checkUpdates();
+      showUpdate(await api.checkUpdates(), true);
     } catch (err) {
-      r = { status: 'error', message: String(err.message || err) };
+      showUpdate({ status: 'error', message: String(err.message || err) }, true);
     }
-    btn.disabled = false;
-    if (r.status === 'current') {
-      out.className = 'small ok-text';
-      out.replaceChildren(`You have the latest version (${r.current}).`);
-    } else if (r.status === 'available') {
-      out.className = 'small update-available';
-      out.replaceChildren(
-        el('div', null, el('b', { text: `Version ${r.latest} is available` }), ` (you have ${r.current}).`),
-        el('div', { class: 'update-actions' },
-          r.downloadUrl ? openBtn('Download the installer', r.downloadUrl, 'upgrade-btn') : null,
-          openBtn('See what\'s new', r.pageUrl)),
-        el('p', { class: 'muted', text: 'Run the downloaded Setup file: it installs over this version and keeps your progress. Close this app first if it asks.' }));
-    } else if (r.status === 'private') {
-      out.className = 'small';
-      out.replaceChildren(
-        el('p', { text: "Couldn't check automatically: the app's releases are private on GitHub, so only someone signed in can see them." }),
-        r.pageUrl ? openBtn('Open the Releases page', r.pageUrl) : null,
-        el('p', { class: 'muted', text: `You have version ${r.current}. If the Releases page shows a higher number, download that Setup file and run it.` }));
-    } else {
-      out.className = 'small error-text';
-      out.replaceChildren(`Couldn't check for updates. ${r.message || ''}`, r.pageUrl ? el('div', null, openBtn('Open the Releases page', r.pageUrl)) : '');
-    }
+    $('#btn-updates').disabled = false;
   });
+  api.onUpdateState((st) => showUpdate(st, false));
+  showUpdate(await api.getUpdateState(), false);
+}
+
+let bannerDismissed = null;
+const mb = (n) => (n / 1048576).toFixed(n > 104857600 ? 0 : 1);
+
+// One update state -> the Settings box and the bar under the tabs.
+function showUpdate(st, fromClick) {
+  const box = $('#update-result');
+  // replaceChildren would print a left-out (null) part as the word "null"
+  const out = { set className(c) { box.className = c; }, replaceChildren: (...parts) => box.replaceChildren(...parts.filter((x) => x != null && x !== '')) };
+  const banner = $('#update-banner');
+  const openBtn = (text, url, cls) => el('button', { class: cls || '', text, onclick: () => api.openUrl(url) });
+  const restartBtn = (cls) => el('button', {
+    class: cls || 'upgrade-btn',
+    text: 'Restart & update',
+    onclick: async (e) => {
+      e.target.disabled = true;
+      e.target.textContent = 'Updating…';
+      const r = await api.installUpdate();
+      if (!r.ok) { e.target.disabled = false; e.target.textContent = 'Restart & update'; setStatus(r.message, true); }
+    },
+  });
+  const pct = st.total ? Math.min(100, Math.round((st.done / st.total) * 100)) : 0;
+  out.className = 'small';
+  banner.classList.add('hidden');
+  banner.replaceChildren();
+
+  if (st.status === 'checking') {
+    out.className = 'small muted';
+    out.replaceChildren('Checking…');
+  } else if (st.status === 'current') {
+    out.className = 'small ok-text';
+    out.replaceChildren(`You have the latest version (${st.current}).`);
+  } else if (st.status === 'downloading') {
+    out.replaceChildren(
+      el('div', null, el('b', { text: `Downloading version ${st.latest}…` }), ` ${pct}%` + (st.total ? ` (${mb(st.done)} of ${mb(st.total)} MB)` : '')),
+      el('div', { class: 'progress' }, progressFill(pct)),
+      el('p', { class: 'muted', text: "Keep playing: it downloads in the background and you'll be asked before anything restarts." }));
+    if (bannerDismissed !== st.latest) {
+      banner.append(el('span', { text: `Downloading update ${st.latest}… ${pct}%` }), el('div', { class: 'progress slim' }, progressFill(pct)));
+      banner.classList.remove('hidden');
+    }
+  } else if (st.status === 'ready') {
+    out.className = 'small update-available';
+    out.replaceChildren(
+      el('div', null, el('b', { text: `Version ${st.latest} is ready to install` }), ` (you have ${st.current}).`),
+      el('div', { class: 'update-actions' }, restartBtn(), st.pageUrl ? openBtn("See what's new", st.pageUrl) : null),
+      el('p', { class: 'muted', text: 'The overlay closes, updates itself and opens again in a few seconds. Your progress is kept.' }));
+    if (bannerDismissed !== st.latest) {
+      banner.append(
+        el('span', null, el('b', { text: `Update ${st.latest} is ready.` })),
+        restartBtn('upgrade-btn small-btn'),
+        el('button', { class: 'icon', text: '×', title: 'Later (it stays in ⚙ Settings)', onclick: () => { bannerDismissed = st.latest; banner.classList.add('hidden'); } }));
+      banner.classList.remove('hidden');
+    }
+  } else if (st.status === 'available') {
+    out.className = 'small update-available';
+    out.replaceChildren(
+      el('div', null, el('b', { text: `Version ${st.latest} is available` }), ` (you have ${st.current}).`),
+      st.message ? el('p', { class: 'error-text', text: st.message }) : null,
+      el('div', { class: 'update-actions' },
+        st.selfUpdate && st.downloadUrl ? el('button', { class: 'upgrade-btn', text: 'Download and install', onclick: () => $('#btn-updates').click() }) : null,
+        !st.selfUpdate && st.downloadUrl ? openBtn('Download the installer', st.downloadUrl, 'upgrade-btn') : null,
+        st.pageUrl ? openBtn("See what's new", st.pageUrl) : null),
+      st.selfUpdate ? null : el('p', { class: 'muted', text: 'Run the downloaded Setup file: it installs over this version and keeps your progress. (This copy updates itself only when installed with the Setup file.)' }));
+  } else if (st.status === 'private') {
+    out.replaceChildren(
+      el('p', { text: "Couldn't check automatically: the app's releases are private on GitHub, so only someone signed in can see them." }),
+      st.pageUrl ? openBtn('Open the Releases page', st.pageUrl) : null);
+  } else if (st.status === 'error') {
+    out.className = 'small error-text';
+    out.replaceChildren(`Couldn't check for updates. ${st.message || ''}`, st.pageUrl ? el('div', null, openBtn('Open the Releases page', st.pageUrl)) : '');
+  } else {
+    out.replaceChildren(fromClick ? '' : (st.selfUpdate ? 'Updates download by themselves; you choose when to restart.' : ''));
+    out.className = 'small muted';
+  }
+}
+
+function progressFill(pct) {
+  const f = el('div', { class: 'progress-fill' });
+  f.style.width = pct + '%';
+  return f;
 }
 
 function bindChrome() {
@@ -1233,6 +1715,7 @@ function guardRender(name, boxSel, fn, recover) {
 renderSearch = guardRender('search results', '#search-results', renderSearch);
 renderKeep = guardRender('keep list', '#keep-list', renderKeep);
 renderQuests = guardRender('quests', '#quest-list', renderQuests);
+refreshMapQuests = guardRender('map quests', '#map-quests', refreshMapQuests);
 // If an open upgrade plan is what failed, close it and show the plain hideout.
 renderHideout = guardRender('hideout', '#hideout-list', renderHideout, () => {
   if (confirmStation == null) return false;
@@ -1289,7 +1772,8 @@ async function init() {
   $('#set-dock').value = dock.position;
   if (dock.open) setDocked(true);
   bindPriceCheck();
-  renderMaps();
+  bindMaps();
+  loadMap();
   bindChrome();
   bindSettings();
   await loadData(false);
